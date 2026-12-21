@@ -1,0 +1,37 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AirBridge.App", "src\AirBridge.App\AirBridge.App.csproj", "{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AirBridge.Core", "src\AirBridge.Core\AirBridge.Core.csproj", "{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|ARM64 = Debug|ARM64
+		Debug|x64 = Debug|x64
+		Release|ARM64 = Release|ARM64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Debug|ARM64.ActiveCfg = Debug|Any CPU
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Debug|ARM64.Build.0 = Debug|Any CPU
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Debug|ARM64.Build.0 = Debug|ARM64
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Debug|x64.Build.0 = Debug|Any CPU
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Debug|x64.ActiveCfg = Debug|x64
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Debug|x64.Build.0 = Debug|x64
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Release|ARM64.ActiveCfg = Release|Any CPU
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Release|ARM64.Build.0 = Release|Any CPU
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Release|ARM64.ActiveCfg = Release|ARM64
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Release|ARM64.Build.0 = Release|ARM64
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Release|x64.ActiveCfg = Release|Any CPU
+		{6E2B1C0A-3D41-4F8B-9A57-1C2D3E4F5A61}.Release|x64.Build.0 = Release|Any CPU
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Release|x64.ActiveCfg = Release|x64
+		{B7A4D9E2-58C3-4E1F-8D26-0F9A7B3C4D12}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

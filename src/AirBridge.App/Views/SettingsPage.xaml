@@ -1,0 +1,88 @@
+<Page
+    x:Class="AirBridge.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:svc="using:AirBridge.App.Services"
+    NavigationCacheMode="Required">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="36,8,36,36">
+            <!-- Centre column grows to MaxWidth and stays centred; the outer star columns soak up the rest. -->
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10000*" MaxWidth="860" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="1" Spacing="16">
+
+            <TextBlock Text="Settings" Style="{StaticResource PageTitleStyle}" Margin="0,0,0,6" />
+
+            <!-- Appearance -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Appearance" Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock Text="System default follows the Windows light/dark setting and changes with it instantly."
+                               Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    <RadioButtons SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}" AutomationProperties.Name="Theme">
+                        <x:String>System default</x:String>
+                        <x:String>Light</x:String>
+                        <x:String>Dark</x:String>
+                    </RadioButtons>
+                </StackPanel>
+            </Border>
+
+            <!-- Receiving -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Receiving files" Style="{StaticResource SectionTitleStyle}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Header="Default download folder" Text="{x:Bind ViewModel.DownloadFolder, Mode=TwoWay}" />
+                        <Button Grid.Column="1" Content="Browse…" VerticalAlignment="Bottom" Click="BrowseFolder_Click" />
+                    </Grid>
+                    <ToggleSwitch Header="Skip the accept prompt for trusted devices"
+                                  IsOn="{x:Bind ViewModel.AutoAcceptTrusted, Mode=TwoWay}"
+                                  OnContent="On (only devices you ticked &quot;Remember this device&quot; for)" OffContent="Off - always ask" />
+                </StackPanel>
+            </Border>
+
+            <!-- Transfer Mode -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Transfer Mode" Style="{StaticResource SectionTitleStyle}" />
+                    <NumberBox Header="Auto-revert after inactivity (minutes, 0 = never)" Minimum="0" Maximum="1440" SmallChange="5" LargeChange="30"
+                               SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.AutoRevertMinutes, Mode=TwoWay}" MaxWidth="360" HorizontalAlignment="Left" />
+                    <ToggleSwitch Header="Always use a dedicated transfer address on the adapter"
+                                  IsOn="{x:Bind ViewModel.ForceTransferSubnet, Mode=TwoWay}"
+                                  OnContent="On - even if the adapter already has an address" OffContent="Off - only when no DHCP server is found" />
+                </StackPanel>
+            </Border>
+
+            <!-- Network -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Ports &amp; performance" Style="{StaticResource SectionTitleStyle}" />
+                    <InfoBar IsOpen="{x:Bind ViewModel.ShowRestartHint, Mode=OneWay}" IsClosable="False" Severity="Informational"
+                             Message="Port changes apply the next time Transfer Mode starts. Both PCs must use the same ports." />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <NumberBox Header="Transfer port (TCP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.TransferPort, Mode=TwoWay}" Width="170" />
+                        <NumberBox Header="Discovery port (UDP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.DiscoveryPort, Mode=TwoWay}" Width="170" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <NumberBox Header="Parallel streams" Minimum="1" Maximum="16" SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.ParallelStreams, Mode=TwoWay}" Width="170" />
+                        <NumberBox Header="Chunk size (MiB)" Minimum="1" Maximum="32" SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.ChunkSizeMiB, Mode=TwoWay}" Width="170" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
+                               Text="4 streams × 4 MiB is right for Gigabit Ethernet. Try 8 streams for 2.5/10 GbE." />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
+                       Text="Settings are saved automatically. AirBridge LAN stores its data in %ProgramData%\AirBridgeLAN (audit database is encrypted)." />
+        </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

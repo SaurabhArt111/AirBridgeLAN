@@ -1,0 +1,164 @@
+using System.Collections.ObjectModel;
+using AirBridge.App.Services;
+
+namespace AirBridge.App.ViewModels;
+
+public enum HashBadge { None, Pending, Verified, Failed }
+
+/// <summary>One row in Active Transfers (wraps a Core <see cref="TransferJob"/>).</summary>
+public sealed partial class TransferItemViewModel : ObservableObject
+{
+    private readonly IUiDispatcher _ui;
+    private int _pendingUpdate;
+
+    public TransferJob Job { get; }
+
+    [ObservableProperty] private string _title = "";
+    [ObservableProperty] private string _peerText = "";
+    [ObservableProperty] private string _directionGlyph = "";
+    [ObservableProperty] private string _statusText = "";
+    [ObservableProperty] private double _progress;                 // 0..100
+    [ObservableProperty] private string _progressText = "";
+    [ObservableProperty] private string _speedText = "";
+    [ObservableProperty] private string _etaText = "";
+    [ObservableProperty] private string _currentFile = "";
+    [ObservableProperty] private string _hashText = "";
+    [ObservableProperty] private HashBadge _hashBadge = HashBadge.None;
+    [ObservableProperty] private string _pairingText = "";
+    [ObservableProperty] private bool _isPaused;
+    [ObservableProperty] private bool _isError;
+    [ObservableProperty] private bool _isActive;
+    [ObservableProperty] private bool _isFinished;
+    [ObservableProperty] private bool _isIndeterminate;
+    [ObservableProperty] private IReadOnlyList<double> _history = Array.Empty<double>();
+
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(PauseCommand))] private bool _canPause;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(ResumeCommand))] private bool _canResume;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(CancelCommand))] private bool _canCancel;
+
+    public TransferItemViewModel(TransferJob job, IUiDispatcher ui)
+    {
+        Job = job; _ui = ui;
+        job.Updated += OnJobUpdated;
+        Update();
+    }
+
+    // Core raises Updated from worker threads (≈4×/s); coalesce into at most one pending UI update.
+    private void OnJobUpdated(TransferJob _)
+    {
+        if (Interlocked.Exchange(ref _pendingUpdate, 1) == 1) return;
+        _ui.Post(() => { Interlocked.Exchange(ref _pendingUpdate, 0); Update(); });
+    }
+
+    public void Update()
+    {
+        var j = Job;
+        Title = j.Title;
+        bool send = j.Direction == TransferDirection.Send;
+        PeerText = send ? $"to {j.PeerName}" : $"from {j.PeerName}";
+        DirectionGlyph = send ? "" : "";
+        CurrentFile = j.Status is TransferStatus.Transferring or TransferStatus.Paused ? j.CurrentFile : "";
+
+        Progress = j.TotalBytes > 0 ? Math.Min(100.0, j.TransferredBytes * 100.0 / j.TotalBytes) : 0;
+        ProgressText = $"{Fmt.Bytes(j.TransferredBytes)} of {Fmt.Bytes(j.TotalBytes)}";
+        SpeedText = j.Status == TransferStatus.Transferring ? Fmt.Rate(j.SpeedBytesPerSec) : "";
+        EtaText = j.Eta is { } eta ? $"{Fmt.Duration(eta)} left" : "";
+
+        IsPaused = j.Status == TransferStatus.Paused;
+        IsError = j.Status is TransferStatus.Failed or TransferStatus.Declined;
+        IsActive = j.IsActive;
+        IsFinished = j.IsFinished;
+        IsIndeterminate = j.Status is TransferStatus.Preparing or TransferStatus.Connecting or TransferStatus.WaitingForAccept;
+
+        StatusText = j.Status switch
+        {
+            TransferStatus.Preparing => "Preparing…",
+            TransferStatus.Connecting => "Connecting securely…",
+            TransferStatus.WaitingForAccept => send ? $"Waiting for {j.PeerName} to accept" : "Waiting for you to accept",
+            TransferStatus.Transferring => "Transferring",
+            TransferStatus.Paused => "Paused",
+            TransferStatus.Completed => $"Completed in {Fmt.Duration(j.Elapsed)}",
+            TransferStatus.Failed => "Failed" + (j.Error != null ? " - " + j.Error : ""),
+            TransferStatus.Cancelled => "Cancelled" + (j.Error != null ? " - " + j.Error : ""),
+            TransferStatus.Declined => "Declined" + (j.Error != null ? " - " + j.Error : ""),
+            TransferStatus.Interrupted => "Interrupted - " + (j.Error ?? "press Resume to continue"),
+            _ => "",
+        };
+
+        // The code that must match on both screens (shown while the receiver is deciding).
+        PairingText = send && j.Status == TransferStatus.WaitingForAccept && j.PairingCode != null
+            ? $"Confirmation code {j.PairingCode} - it must match the code on {j.PeerName}" : "";
+
+        // SHA-256 badge
+        int total = j.FileCount, ok = j.FilesVerified;
+        bool mismatch = j.Files.Any(f => f.Status == FileStatus.HashMismatch);
+        if (total == 0) { HashBadge = HashBadge.None; HashText = ""; }
+        else if (mismatch) { HashBadge = HashBadge.Failed; HashText = "SHA-256 mismatch"; }
+        else if (ok == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "SHA-256 verified" : $"SHA-256 verified · {ok}/{total} files"; }
+        else if (j.Files.Any(f => f.Status == FileStatus.Verifying)) { HashBadge = HashBadge.Pending; HashText = $"Verifying SHA-256 · {ok}/{total}"; }
+        else { HashBadge = HashBadge.Pending; HashText = $"SHA-256 verified {ok}/{total}"; }
+
+        History = j.SpeedHistoryMBps;
+        CanPause = j.CanPause; CanResume = j.CanResume; CanCancel = j.CanCancel;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanPause))] private Task PauseAsync() => Job.PauseAsync();
+    [RelayCommand(CanExecute = nameof(CanResume))] private Task ResumeAsync() => Job.ResumeAsync();
+    [RelayCommand(CanExecute = nameof(CanCancel))] private Task CancelAsync() => Job.CancelAsync();
+}
+
+public sealed partial class ActiveTransfersViewModel : ObservableObject
+{
+    private readonly FileTransferService _transfer;
+    private readonly IUiDispatcher _ui;
+    private readonly Timer _sampler;
+    private readonly List<double> _aggregate = new();
+
+    public ObservableCollection<TransferItemViewModel> Items { get; } = new();
+
+    [ObservableProperty] private bool _hasItems;
+    [ObservableProperty] private string _totalSpeedText = "0.0 MB/s";
+    [ObservableProperty] private string _peakText = "";
+    [ObservableProperty] private string _activeSummary = "No active transfers";
+    [ObservableProperty] private IReadOnlyList<double> _graphSamples = Array.Empty<double>();
+
+    public ActiveTransfersViewModel(FileTransferService transfer, IUiDispatcher ui)
+    {
+        _transfer = transfer; _ui = ui;
+        _transfer.JobAdded += job => _ui.Post(() => Add(job));
+        foreach (var j in _transfer.Jobs) Add(j);
+        _sampler = new Timer(_ => _ui.Post(Sample), null, 500, 500);
+    }
+
+    private void Add(TransferJob job)
+    {
+        if (Items.Any(i => i.Job == job)) return;
+        Items.Insert(0, new TransferItemViewModel(job, _ui));
+        HasItems = true;
+        NewTransfer?.Invoke();
+    }
+
+    public event Action? NewTransfer;
+
+    private void Sample()
+    {
+        double bps = Items.Where(i => i.Job.Status == TransferStatus.Transferring).Sum(i => i.Job.SpeedBytesPerSec);
+        _aggregate.Add(bps / 1e6);
+        if (_aggregate.Count > 120) _aggregate.RemoveAt(0);
+        GraphSamples = _aggregate.ToArray();
+        TotalSpeedText = Fmt.Rate(bps);
+        double peak = _aggregate.Count > 0 ? _aggregate.Max() : 0;
+        PeakText = peak > 0 ? $"Peak {peak:0.0} MB/s" : "";
+        int active = Items.Count(i => i.IsActive);
+        ActiveSummary = active == 0 ? (HasItems ? "No transfers running" : "No active transfers")
+                                    : $"{active} transfer{(active == 1 ? "" : "s")} running";
+    }
+
+    [RelayCommand]
+    private void ClearFinished()
+    {
+        _transfer.RemoveFinishedJobs();
+        foreach (var i in Items.Where(i => i.IsFinished).ToList()) Items.Remove(i);
+        HasItems = Items.Count > 0;
+    }
+}

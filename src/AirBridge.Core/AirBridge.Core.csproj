@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>AirBridge.Core</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <Platforms>AnyCPU;x64;ARM64</Platforms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WMI/CIM: adapter configuration, network category -->
+    <PackageReference Include="Microsoft.Management.Infrastructure" Version="3.0.0" />
+    <!-- Encrypted audit database (SQLCipher build of SQLite) -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.11" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.10" />
+    <!-- DPAPI: protects the DB key and the device certificate at rest -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="AirBridge.Core.Infrastructure" />
+    <Using Include="AirBridge.Core.Models" />
+    <Using Include="AirBridge.Core.Data" />
+    <Using Include="AirBridge.Core.Settings" />
+    <Using Include="AirBridge.Core.Security" />
+    <Using Include="AirBridge.Core.Network" />
+    <Using Include="AirBridge.Core.Discovery" />
+    <Using Include="AirBridge.Core.Transfer" />
+  </ItemGroup>
+
+</Project>

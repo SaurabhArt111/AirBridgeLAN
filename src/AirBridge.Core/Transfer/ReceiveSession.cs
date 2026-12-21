@@ -1,0 +1,576 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
+
+namespace AirBridge.Core.Transfer;
+
+/// <summary>
+/// Receiver side of one transfer. Chunks arrive out of order on N data connections and are written at their absolute
+/// offset into "name.ext.abpart". Completed-chunk bitmaps are flushed to "name.ext.abstate" every 2 s, so Pause, a lost
+/// cable or a crash resumes where it stopped. A file only gets its real name after its SHA-256 matches the sender's.
+/// </summary>
+internal sealed class ReceiveSession
+{
+    private sealed class RecvFile
+    {
+        public required FileEntry Entry { get; init; }
+        public string RequestedPath = "", FinalPath = "", PartPath = "", StatePath = "";
+        public int ChunkCount;
+        public bool[] Done = Array.Empty<bool>();
+        public int DoneCount;
+        public bool AlreadyPresent;
+        public string? ExpectedHash;
+        public bool Finalizing;
+        public bool Dirty;
+        public SafeFileHandle? Handle;
+        public readonly object Lock = new();
+    }
+
+    private sealed class StateFile
+    {
+        public string SenderId { get; set; } = "";
+        public long Size { get; set; }
+        public long MTimeTicks { get; set; }
+        public int ChunkSize { get; set; }
+        public string FinalPath { get; set; } = "";
+        public string Done { get; set; } = "";
+    }
+
+    private readonly FileTransferService _svc;
+    private readonly TcpClient _tcp;
+    private readonly SslStream _ssl;
+    private readonly ControlChannel _ctl;
+    private readonly string _peerFp;
+    private readonly IPEndPoint _remote;
+    private readonly Msg _hello;
+    private readonly TransferJob _job = new() { Direction = TransferDirection.Receive };
+    private readonly CancellationTokenSource _cts = new();
+    private readonly List<IDisposable> _disposables = new();
+    private readonly List<Task> _dataTasks = new();
+
+    private RecvFile[] _files = Array.Empty<RecvFile>();
+    private string _sessionId = "", _token = "";
+    private int _chunkSize;
+    private int _resolved;                 // files with a verification result
+    private int _failedFiles;
+    private int _doneSent;
+    private volatile bool _discardState;     // cancelled: never write resume state again
+    private readonly TaskCompletionSource _allDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _userCancelled, _remoteCancelled, _interrupted, _finishedOk;
+    private Exception? _dataError;          // first failure on any data connection (the real cause behind a later cancellation)
+
+    public ReceiveSession(FileTransferService svc, TcpClient tcp, SslStream ssl, ControlChannel ctl, string peerFp, IPEndPoint remote, Msg hello)
+    {
+        _svc = svc; _tcp = tcp; _ssl = ssl; _ctl = ctl; _peerFp = peerFp; _remote = remote; _hello = hello;
+        _job.PeerName = Clean(hello.Name, 64, remote.Address.ToString());
+        _job.PeerAddress = remote.Address.ToString();
+        _job.PeerDeviceId = Clean(hello.DeviceId, 64, "");
+        _job.PeerFingerprint = peerFp;
+        _job.PauseHook = PauseAsync;
+        _job.ResumeHook = ResumeAsync;
+        _job.CancelHook = CancelAsync;
+        _job.InterruptHook = () => { _interrupted = true; try { _cts.Cancel(); } catch { } };
+    }
+
+    private static string Clean(string? s, int max, string fallback)
+    {
+        s = new string((s ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim();
+        return s.Length == 0 ? fallback : s.Length <= max ? s : s[..max];
+    }
+
+    // ------------------------------------------------------------------------------------ user commands
+
+    private async Task PauseAsync()
+    {
+        if (_job.Status != TransferStatus.Transferring) return;
+        _job.SetStatus(TransferStatus.Paused);
+        await TrySend(new Msg { T = "pause" }).ConfigureAwait(false);       // the sender stops pushing chunks
+    }
+
+    private async Task ResumeAsync()
+    {
+        if (_job.Status != TransferStatus.Paused) return;
+        _job.SetStatus(TransferStatus.Transferring);
+        await TrySend(new Msg { T = "resume" }).ConfigureAwait(false);
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_job.IsFinished) return;
+        _userCancelled = true;
+        await TrySend(new Msg { T = "cancel" }).ConfigureAwait(false);
+        try { _cts.Cancel(); } catch { }
+    }
+
+    private async Task TrySend(Msg m)
+    {
+        try { await _ctl.SendAsync(m, CancellationToken.None).ConfigureAwait(false); } catch { }
+    }
+
+    internal bool ValidateDataHello(string? token, string clientFp) =>
+        token != null && token.Length == _token.Length &&
+        CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(token), System.Text.Encoding.ASCII.GetBytes(_token)) &&
+        string.Equals(clientFp, _peerFp, StringComparison.OrdinalIgnoreCase);        // same device as the control connection
+
+    // ------------------------------------------------------------------------------------ main flow
+
+    public async Task RunAsync(CancellationToken serviceCt)
+    {
+        using var reg = serviceCt.Register(() => { _interrupted = true; try { _cts.Cancel(); } catch { } });
+        var ct = _cts.Token;
+        bool registered = false;
+        try
+        {
+            if (_hello.V != Proto.Version || string.IsNullOrEmpty(_hello.Nonce) || _hello.Nonce.Length > 64)
+                throw new InvalidDataException("Unsupported protocol version.");
+
+            string nonceR = PairingCode.NewNonce();
+            await _ctl.SendAsync(new Msg { T = "hello_ack", V = Proto.Version, DeviceId = _svc.Self.Id, Name = _svc.Self.Name, Os = _svc.Self.Os, Nonce = nonceR }, ct).ConfigureAwait(false);
+            string code = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, _peerFp, _hello.Nonce!, nonceR));
+            _job.PairingCode = code;
+
+            var req = await _ctl.ReceiveAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+            if (req.T != "request" || req.Files == null || req.Files.Count == 0 || req.Files.Count > Proto.MaxFiles)
+                throw new InvalidDataException("Invalid transfer request.");
+
+            _chunkSize = Math.Clamp(req.ChunkSize, 256 * 1024, 32 * 1024 * 1024);
+            int streams = Math.Clamp(req.Streams, 1, 16);
+
+            // Validate the manifest BEFORE the user is even asked.
+            string root = _svc.Settings.Current.DownloadFolder;
+            Directory.CreateDirectory(root);
+            string? invalid = PrepareFiles(req.Files, root);
+            long total = req.Files.Sum(f => f.Size);
+            _job.SetManifest(_files.Select(f => new FileProgress { Id = f.Entry.Id, Path = f.Entry.Path, Size = f.Entry.Size }).ToList(), total,
+                req.Files.Count == 1 ? req.Files[0].Path : $"{req.Files.Count:N0} files");
+            _svc.Register(_job);
+            registered = true;
+            _job.SetStatus(TransferStatus.WaitingForAccept);
+
+            if (invalid != null) { await Decline(invalid, ct).ConfigureAwait(false); return; }
+
+            long resumed = _files.Sum(f => ChunksBytes(f));
+            _job.ResumedBytes = resumed; _job.SetBytes(resumed);
+            foreach (var f in _files.Where(f => f.AlreadyPresent)) _job.Files[f.Entry.Id].FullyResumed = true;
+
+            // Disk space (the partially received data is already on disk, so only the remainder is needed).
+            try
+            {
+                var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!);
+                if (drive.AvailableFreeSpace < total - resumed + 64L * 1024 * 1024) { await Decline("Not enough free disk space on the receiving PC.", ct).ConfigureAwait(false); return; }
+            }
+            catch { /* network share or exotic path: let the OS complain later */ }
+
+            // ---- pairing prompt ------------------------------------------------------------------------------
+            bool trusted = _svc.IsTrusted(_peerFp);
+            ApprovalResult decision;
+            if (trusted) decision = new ApprovalResult(true);
+            else
+            {
+                var handler = _svc.ApprovalHandler;
+                if (handler == null) { await Decline("The receiving PC has no window open to accept transfers.", ct).ConfigureAwait(false); return; }
+                var request = new IncomingTransferRequest
+                {
+                    Job = _job, PeerName = _job.PeerName, PeerOs = Clean(_hello.Os, 64, ""), PeerAddress = _job.PeerAddress,
+                    PeerMac = ArpHelper.TryResolveMac(_remote.Address), Fingerprint = _peerFp, PairingCode = code,
+                    FileCount = req.Files.Count, TotalBytes = total, PeerIsTrusted = false,
+                    SampleNames = req.Files.Take(5).Select(f => f.Path).ToList(),
+                };
+                _job.PeerMac = request.PeerMac;
+                try { decision = await handler(request).WaitAsync(TimeSpan.FromMinutes(2), ct).ConfigureAwait(false); }
+                catch (TimeoutException) { decision = new ApprovalResult(false); }
+            }
+
+            _svc.Audit.UpsertPeer(new PeerRecord
+            {
+                DeviceId = _job.PeerDeviceId ?? "", Hostname = _job.PeerName, Ip = _job.PeerAddress, Mac = _job.PeerMac,
+                Os = Clean(_hello.Os, 64, ""), Fingerprint = _peerFp,
+            });
+            if (!decision.Accepted)
+            {
+                _svc.Audit.Log(new AuditEntry { Category = AuditCategory.Security, Action = "PairingDeclined", Status = "Warning",
+                    Summary = $"Incoming transfer from {_job.PeerName} ({_job.PeerAddress}) declined; code {code}.", PeerName = _job.PeerName, PeerIp = _job.PeerAddress, PeerMac = _job.PeerMac });
+                await Decline("The receiver declined the transfer.", ct).ConfigureAwait(false);
+                return;
+            }
+            if (decision.RememberDevice) _svc.Audit.SetTrusted(_peerFp, true);
+            _svc.Audit.Log(new AuditEntry { Category = AuditCategory.Security, Action = "PairingAccepted",
+                Summary = $"Accepted transfer from {_job.PeerName} ({_job.PeerAddress}); code {code}{(trusted ? " (trusted device)" : "")}{(decision.RememberDevice ? "; device remembered" : "")}.",
+                PeerName = _job.PeerName, PeerIp = _job.PeerAddress, PeerMac = _job.PeerMac, PeerDeviceId = _job.PeerDeviceId });
+
+            // ---- accept --------------------------------------------------------------------------------------
+            _sessionId = Guid.NewGuid().ToString("N");
+            _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            _svc.RegisterReceive(_sessionId, this);
+            var resume = _files.Where(f => f.DoneCount > 0).Select(f => new ResumeEntry
+            {
+                Id = f.Entry.Id, Complete = f.DoneCount == f.ChunkCount && f.ChunkCount > 0, Done = Bits.Encode(f.Done),
+            }).ToList();
+            await _ctl.SendAsync(new Msg { T = "accept", SessionId = _sessionId, Token = _token, Streams = streams, ChunkSize = _chunkSize, Resume = resume }, ct).ConfigureAwait(false);
+
+            _job.SetStatus(TransferStatus.Transferring);
+            var saver = Task.Run(() => SaveStateLoopAsync(ct));
+
+            // Runs until the sender drops/cancels (throws) - or until the finalizer has verified every file and sent "done".
+            var control = ControlLoopAsync(ct);
+            if (await Task.WhenAny(control, _allDone.Task).ConfigureAwait(false) == control) await control.ConfigureAwait(false);
+            _finishedOk = true;
+            _cts.Cancel();
+            await Task.WhenAny(saver, Task.Delay(1000)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await OnFailureAsync(ex).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (_sessionId.Length > 0) _svc.UnregisterReceive(_sessionId);
+            PersistAllState();
+            CloseHandles();
+            Task[] dt; lock (_dataTasks) dt = _dataTasks.ToArray();
+            try { await Task.WhenAny(Task.WhenAll(dt), Task.Delay(1500)).ConfigureAwait(false); } catch { }
+            try { _tcp.Dispose(); } catch { }
+            foreach (var d in _disposables) try { d.Dispose(); } catch { }
+            if (registered) { if (_job.IsFinished || _job.Status == TransferStatus.Interrupted) _svc.LogJob(_job); }
+        }
+    }
+
+    private async Task Decline(string reason, CancellationToken ct)
+    {
+        try { await _ctl.SendAsync(new Msg { T = "decline", Reason = reason }, ct).ConfigureAwait(false); } catch { }
+        _job.SetStatus(TransferStatus.Declined, reason);
+    }
+
+    private async Task OnFailureAsync(Exception ex)
+    {
+        if (_finishedOk) return;
+        if (_dataError != null && ex is OperationCanceledException) ex = _dataError;
+        if (_userCancelled || _remoteCancelled)
+        {
+            DeletePartials();
+            _job.SetStatus(TransferStatus.Cancelled, _remoteCancelled ? "Cancelled by the sending PC." : null);
+        }
+        else if (_interrupted)
+            _job.SetStatus(TransferStatus.Interrupted, "Transfer Mode stopped - ask the sender to resume.");
+        else if (_job.Status is TransferStatus.Declined) { }
+        else if (NetErrors.IsConnectionLoss(ex))
+            _job.SetStatus(TransferStatus.Interrupted, "Connection lost - the sender can resume this transfer.");
+        else
+        {
+            _job.SetStatus(TransferStatus.Failed, ex.Message);
+            await TrySend(new Msg { T = "error", Error = "receiver failed: " + ex.Message }).ConfigureAwait(false);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------ manifest / resume prep
+
+    /// <summary>Resolves safe destination paths and resume state for every file. Returns an error text when the manifest is unacceptable.</summary>
+    private string? PrepareFiles(List<FileEntry> entries, string root)
+    {
+        var files = new RecvFile[entries.Count];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            if (e.Id != i || e.Size < 0) return "Invalid file list.";
+            string? requested = SafePath.Resolve(root, e.Path);
+            if (requested == null) return $"Unsafe or invalid file name rejected: {Truncate(e.Path)}";
+            if (!seen.Add(requested)) return $"Duplicate file name in the list: {Truncate(e.Path)}";
+
+            e.MTimeTicks = Math.Clamp(e.MTimeTicks, DateTime.MinValue.Ticks + TimeSpan.TicksPerDay, DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay);
+            var f = new RecvFile { Entry = e, RequestedPath = requested, StatePath = requested + ".abstate", ChunkCount = Bits.ChunkCount(e.Size, _chunkSize) };
+            f.Done = new bool[f.ChunkCount];
+
+            if (File.Exists(requested) && new FileInfo(requested) is { } fi && fi.Length == e.Size && fi.LastWriteTimeUtc.Ticks == e.MTimeTicks)
+            {
+                // Same size + timestamp as a finished earlier transfer: don't re-send, the hash check will confirm it.
+                f.AlreadyPresent = true; f.FinalPath = requested; Array.Fill(f.Done, true); f.DoneCount = f.ChunkCount;
+            }
+            else if (TryLoadState(f, out var st))
+            {
+                f.FinalPath = st.FinalPath; f.PartPath = st.FinalPath + ".abpart";
+                f.Done = Bits.Decode(st.Done, f.ChunkCount); f.DoneCount = f.Done.Count(x => x);
+            }
+            else
+            {
+                f.FinalPath = SafePath.UniqueName(requested); f.PartPath = f.FinalPath + ".abpart";
+            }
+            files[i] = f;
+        }
+        _files = files;
+        return null;
+    }
+
+    private bool TryLoadState(RecvFile f, out StateFile st)
+    {
+        st = null!;
+        try
+        {
+            if (!File.Exists(f.StatePath)) return false;
+            var s = JsonSerializer.Deserialize<StateFile>(File.ReadAllText(f.StatePath));
+            if (s == null || s.SenderId != (_hello.DeviceId ?? "") || s.Size != f.Entry.Size || s.MTimeTicks != f.Entry.MTimeTicks || s.ChunkSize != _chunkSize) return false;
+            // The state file lives in a user-writable folder: re-validate the path it names.
+            string root = Path.GetFullPath(_svc.Settings.Current.DownloadFolder);
+            if (!Path.GetFullPath(s.FinalPath).StartsWith(root, StringComparison.OrdinalIgnoreCase)) return false;
+            if (f.ChunkCount > 0)
+            {
+                // A preallocated file's Length only covers what was written so far, so check that the part file reaches
+                // at least the end of the last chunk the state claims is done (otherwise the state is stale: start over).
+                string part = s.FinalPath + ".abpart";
+                if (!File.Exists(part)) return false;
+                var done = Bits.Decode(s.Done, f.ChunkCount);
+                int last = Array.FindLastIndex(done, x => x);
+                if (last >= 0 && new FileInfo(part).Length < (long)last * _chunkSize + Bits.ChunkLength(f.Entry.Size, _chunkSize, last)) return false;
+            }
+            st = s;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private long ChunksBytes(RecvFile f)
+    {
+        long b = 0;
+        for (int i = 0; i < f.ChunkCount; i++) if (f.Done[i]) b += Bits.ChunkLength(f.Entry.Size, _chunkSize, i);
+        return b;
+    }
+
+    private static string Truncate(string s) => s.Length <= 60 ? s : s[..60] + "…";
+
+    // ------------------------------------------------------------------------------------ control loop
+
+    private async Task ControlLoopAsync(CancellationToken ct)
+    {
+        while (true)
+        {
+            var m = await _ctl.ReceiveAsync(ct).ConfigureAwait(false);
+            switch (m.T)
+            {
+                case "filehash":
+                {
+                    if ((uint)m.FileId >= (uint)_files.Length || string.IsNullOrEmpty(m.Sha256) || m.Sha256.Length != 64) throw new InvalidDataException("Bad file hash message.");
+                    var f = _files[m.FileId];
+                    lock (f.Lock) f.ExpectedHash = m.Sha256.ToLowerInvariant();
+                    await TryFinalizeAsync(f).ConfigureAwait(false);
+                    break;
+                }
+                case "pause": _job.SetStatus(TransferStatus.Paused); break;
+                case "resume": _job.SetStatus(TransferStatus.Transferring); break;
+                case "cancel": _remoteCancelled = true; throw new OperationCanceledException();
+                case "error": throw new PeerReportedException(m.Error ?? "The sender reported an error.");
+            }
+        }
+    }
+
+    /// <summary>Called after every file result. Exactly one caller sees "all files resolved" and sends "done".</summary>
+    private async Task CompleteIfDoneAsync()
+    {
+        if (Volatile.Read(ref _resolved) != _files.Length) return;
+        if (Interlocked.Exchange(ref _doneSent, 1) == 1) return;
+        bool ok = Volatile.Read(ref _failedFiles) == 0;
+        await TrySend(new Msg { T = "done", Ok = ok }).ConfigureAwait(false);
+        _job.SetStatus(ok ? TransferStatus.Completed : TransferStatus.Failed, ok ? null : $"{_failedFiles} file(s) failed verification.");
+        _allDone.TrySetResult();
+    }
+
+    // ------------------------------------------------------------------------------------ data connections
+
+    internal Task RunDataStreamAsync(SslStream data, TcpClient tcp)
+    {
+        _disposables.Add(tcp);
+        var t = Task.Run(async () =>
+        {
+            try { await DataLoopAsync(data, _cts.Token).ConfigureAwait(false); }
+            catch (Exception ex) when (!_finishedOk)
+            {
+                // Any data-path failure takes the session down (and keeps resume state).
+                if (!_cts.IsCancellationRequested)
+                {
+                    Interlocked.CompareExchange(ref _dataError, ex, null);
+                    if (!NetErrors.IsConnectionLoss(ex)) _ = TrySend(new Msg { T = "error", Error = "receiver error: " + ex.Message });
+                    try { _cts.Cancel(); } catch { }
+                }
+            }
+        });
+        lock (_dataTasks) _dataTasks.Add(t);
+        return t;
+    }
+
+    private async Task DataLoopAsync(SslStream s, CancellationToken ct)
+    {
+        var hdr = new byte[Proto.DataHeaderSize];
+        while (true)
+        {
+            await s.ReadExactlyAsync(hdr, ct).ConfigureAwait(false);
+            int fid = BinaryPrimitives.ReadInt32BigEndian(hdr.AsSpan(0));
+            if (fid == -1) return;
+            int idx = BinaryPrimitives.ReadInt32BigEndian(hdr.AsSpan(4));
+            int len = BinaryPrimitives.ReadInt32BigEndian(hdr.AsSpan(8));
+
+            if ((uint)fid >= (uint)_files.Length) throw new InvalidDataException("Chunk for an unknown file.");
+            var f = _files[fid];
+            if (f.AlreadyPresent || (uint)idx >= (uint)f.ChunkCount || len != Bits.ChunkLength(f.Entry.Size, _chunkSize, idx))
+                throw new InvalidDataException("Chunk with invalid index or length.");
+
+            var buf = ArrayPool<byte>.Shared.Rent(len);
+            try
+            {
+                await s.ReadExactlyAsync(buf.AsMemory(0, len), ct).ConfigureAwait(false);
+                await WriteChunkAsync(f, idx, buf, len, ct).ConfigureAwait(false);
+            }
+            finally { ArrayPool<byte>.Shared.Return(buf); }
+        }
+    }
+
+    /// <summary>New file: create + preallocate (less fragmentation, fails early when the disk is full). Resumed file: reopen as is.</summary>
+    private static SafeFileHandle OpenPartFile(RecvFile f)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(f.PartPath)!);
+        if (File.Exists(f.PartPath))
+        {
+            var existing = File.OpenHandle(f.PartPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous);
+            if (RandomAccess.GetLength(existing) != f.Entry.Size) RandomAccess.SetLength(existing, f.Entry.Size);
+            return existing;
+        }
+        return File.OpenHandle(f.PartPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous, f.Entry.Size);
+    }
+
+    private async Task WriteChunkAsync(RecvFile f, int idx, byte[] buf, int len, CancellationToken ct)
+    {
+        SafeFileHandle h;
+        lock (f.Lock)
+        {
+            if (f.Finalizing) return;
+            h = f.Handle ??= OpenPartFile(f);
+        }
+        await RandomAccess.WriteAsync(h, buf.AsMemory(0, len), (long)idx * _chunkSize, ct).ConfigureAwait(false);
+
+        bool fresh;
+        lock (f.Lock)
+        {
+            fresh = !f.Done[idx];
+            if (fresh) { f.Done[idx] = true; f.DoneCount++; f.Dirty = true; }
+        }
+        if (!fresh) return;
+        _job.AddBytes(len);
+        _job.CurrentFile = f.Entry.Path;
+        _job.Files[f.Entry.Id].Status = FileStatus.Transferring;
+        _job.Files[f.Entry.Id].StartedUtc ??= DateTime.UtcNow;
+        await TryFinalizeAsync(f).ConfigureAwait(false);
+    }
+
+    // ------------------------------------------------------------------------------------ verification
+
+    private async Task TryFinalizeAsync(RecvFile f)
+    {
+        lock (f.Lock)
+        {
+            if (f.Finalizing || f.DoneCount < f.ChunkCount || f.ExpectedHash == null) return;
+            f.Finalizing = true;
+        }
+        await Task.Run(() => FinalizeFileAsync(f)).ConfigureAwait(false);
+    }
+
+    private async Task FinalizeFileAsync(RecvFile f)
+    {
+        var prog = _job.Files[f.Entry.Id];
+        prog.StartedUtc ??= DateTime.UtcNow;
+        prog.Status = FileStatus.Verifying; _job.Raise();
+        bool ok = false; string actual = "";
+        try
+        {
+            lock (f.Lock)
+            {
+                if (f.Handle != null) { try { RandomAccess.FlushToDisk(f.Handle); } catch { } f.Handle.Dispose(); f.Handle = null; }
+            }
+            string path = f.AlreadyPresent ? f.FinalPath : f.PartPath;
+            if (!f.AlreadyPresent && f.Entry.Size == 0 && !File.Exists(path)) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.Create(path).Dispose(); }
+
+            await using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous))
+                actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, _cts.Token).ConfigureAwait(false)).ToLowerInvariant();
+            ok = actual == f.ExpectedHash;
+
+            if (!f.AlreadyPresent)
+            {
+                if (ok)
+                {
+                    File.Move(f.PartPath, f.FinalPath, overwrite: false);
+                    File.SetLastWriteTimeUtc(f.FinalPath, new DateTime(f.Entry.MTimeTicks, DateTimeKind.Utc));
+                }
+                else { try { File.Delete(f.PartPath); } catch { } }      // corrupt data must never be kept for "resume"
+                try { File.Delete(f.StatePath); } catch { }
+            }
+        }
+        catch (OperationCanceledException) { lock (f.Lock) f.Finalizing = false; throw; }
+        catch (Exception ex) { ok = false; actual = "error: " + ex.Message; }
+
+        prog.Sha256 = ok ? actual : f.ExpectedHash;
+        prog.Status = ok ? FileStatus.Verified : FileStatus.HashMismatch;
+        prog.CompletedUtc = DateTime.UtcNow;
+        if (!ok) Interlocked.Increment(ref _failedFiles);
+        _svc.LogFile(_job, prog, ok ? "OK" : "Error");
+        await TrySend(new Msg { T = "fileresult", FileId = f.Entry.Id, Ok = ok, Sha256 = ok ? actual : null, Error = ok ? null : "hash mismatch" }).ConfigureAwait(false);
+        _job.Raise();
+        Interlocked.Increment(ref _resolved);        // only AFTER the result was sent, so "done" can never overtake a fileresult
+        await CompleteIfDoneAsync().ConfigureAwait(false);
+    }
+
+    // ------------------------------------------------------------------------------------ resume state
+
+    private async Task SaveStateLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        try { while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) PersistAllState(); }
+        catch (OperationCanceledException) { }
+    }
+
+    private void PersistAllState()
+    {
+        if (_discardState) return;
+        foreach (var f in _files)
+        {
+            bool[] copy; SafeFileHandle? h;
+            lock (f.Lock)
+            {
+                if (!f.Dirty || f.Finalizing || f.AlreadyPresent || f.DoneCount == 0) continue;
+                copy = (bool[])f.Done.Clone();     // snapshot BEFORE the flush: everything in it is already written
+                f.Dirty = false; h = f.Handle;
+            }
+            try
+            {
+                if (h != null && !h.IsClosed) RandomAccess.FlushToDisk(h);
+                var st = new StateFile
+                {
+                    SenderId = _hello.DeviceId ?? "", Size = f.Entry.Size, MTimeTicks = f.Entry.MTimeTicks,
+                    ChunkSize = _chunkSize, FinalPath = f.FinalPath, Done = Bits.Encode(copy),
+                };
+                string tmp = f.StatePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(st));
+                File.Move(tmp, f.StatePath, overwrite: true);
+            }
+            catch { lock (f.Lock) f.Dirty = true; }
+        }
+    }
+
+    private void CloseHandles()
+    {
+        foreach (var f in _files) lock (f.Lock) { try { f.Handle?.Dispose(); } catch { } f.Handle = null; }
+    }
+
+    private void DeletePartials()
+    {
+        _discardState = true;
+        CloseHandles();
+        foreach (var f in _files)
+        {
+            if (f.AlreadyPresent || f.Finalizing && _job.Files[f.Entry.Id].Status == FileStatus.Verified) continue;
+            try { File.Delete(f.PartPath); } catch { }
+            try { File.Delete(f.StatePath); } catch { }
+        }
+    }
+}

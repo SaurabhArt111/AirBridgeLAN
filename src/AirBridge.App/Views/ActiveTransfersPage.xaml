@@ -1,0 +1,128 @@
+<Page
+    x:Class="AirBridge.App.Views.ActiveTransfersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctl="using:AirBridge.App.Controls"
+    xmlns:svc="using:AirBridge.App.Services"
+    xmlns:vm="using:AirBridge.App.ViewModels"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <DataTemplate x:Key="TransferTemplate" x:DataType="vm:TransferItemViewModel">
+            <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                <StackPanel Spacing="12">
+
+                    <!-- Title row -->
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Grid Width="40" Height="40" VerticalAlignment="Top">
+                            <Ellipse Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                            <FontIcon Glyph="{x:Bind DirectionGlyph, Mode=OneWay}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        </Grid>
+
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind PeerText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="{x:Bind StatusText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+                            <Button Command="{x:Bind PauseCommand}" Visibility="{x:Bind svc:Fn.Vis(CanPause), Mode=OneWay}"
+                                    ToolTipService.ToolTip="Pause" AutomationProperties.Name="Pause">
+                                <FontIcon Glyph="&#xE769;" FontSize="14" />
+                            </Button>
+                            <Button Command="{x:Bind ResumeCommand}" Visibility="{x:Bind svc:Fn.Vis(CanResume), Mode=OneWay}"
+                                    ToolTipService.ToolTip="Resume" AutomationProperties.Name="Resume" Style="{StaticResource AccentButtonStyle}">
+                                <FontIcon Glyph="&#xE768;" FontSize="14" />
+                            </Button>
+                            <Button Command="{x:Bind CancelCommand}" Visibility="{x:Bind svc:Fn.Vis(CanCancel), Mode=OneWay}"
+                                    ToolTipService.ToolTip="Cancel" AutomationProperties.Name="Cancel">
+                                <FontIcon Glyph="&#xE711;" FontSize="14" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Pairing code while waiting for the other PC -->
+                    <InfoBar IsOpen="{x:Bind svc:Fn.HasText(PairingText), Mode=OneWay}" IsClosable="False" Severity="Informational"
+                             Message="{x:Bind PairingText, Mode=OneWay}" />
+
+                    <!-- Progress -->
+                    <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind Progress, Mode=OneWay}"
+                                 IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}"
+                                 ShowPaused="{x:Bind IsPaused, Mode=OneWay}" ShowError="{x:Bind IsError, Mode=OneWay}" />
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource CaptionTextBlockStyle}">
+                            <Run Text="{x:Bind ProgressText, Mode=OneWay}" /><Run Text="   " /><Run Text="{x:Bind SpeedText, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="   " /><Run Text="{x:Bind EtaText, Mode=OneWay}" />
+                        </TextBlock>
+                        <ctl:StatusPill Grid.Column="1"
+                                        Visibility="{x:Bind svc:Fn.VisHash(HashBadge), Mode=OneWay}"
+                                        Kind="{x:Bind svc:Fn.HashKind(HashBadge), Mode=OneWay}"
+                                        Text="{x:Bind HashText, Mode=OneWay}" />
+                    </Grid>
+
+                    <TextBlock Text="{x:Bind CurrentFile, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}"
+                               TextTrimming="CharacterEllipsis" Visibility="{x:Bind svc:Fn.VisText(CurrentFile), Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Page.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="36,8,36,36">
+            <!-- Centre column grows to MaxWidth and stays centred; the outer star columns soak up the rest. -->
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10000*" MaxWidth="1040" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="1" Spacing="20">
+
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Active Transfers" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock Text="{x:Bind ViewModel.ActiveSummary, Mode=OneWay}" Style="{StaticResource SecondaryTextStyle}" />
+                </StackPanel>
+                <Button Grid.Column="1" Content="Clear finished" Command="{x:Bind ViewModel.ClearFinishedCommand}" VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Live throughput -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="0">
+                            <TextBlock Text="Throughput" Style="{StaticResource CaptionSecondaryStyle}" />
+                            <TextBlock Text="{x:Bind ViewModel.TotalSpeedText, Mode=OneWay}" Style="{StaticResource TitleTextBlockStyle}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.PeakText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" VerticalAlignment="Bottom" />
+                    </Grid>
+                    <ctl:ThroughputGraph Height="150" Samples="{x:Bind ViewModel.GraphSamples, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="Nothing here yet. Send something from the Transfer Hub, or wait for another PC to send to you."
+                       Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" HorizontalAlignment="Center"
+                       Visibility="{x:Bind svc:Fn.VisNot(ViewModel.HasItems), Mode=OneWay}" />
+
+            <ItemsControl ItemsSource="{x:Bind ViewModel.Items}" ItemTemplate="{StaticResource TransferTemplate}" />
+        </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,278 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+
+namespace AirBridge.Core.Transfer;
+
+public sealed record PeerEndpoint(IPAddress Address, int Port, string Name, string DeviceId, string? Fingerprint, string? Mac, string? Os)
+{
+    public static PeerEndpoint From(Peer p) => new(p.Address, p.Port, p.Name, p.DeviceId, p.Fingerprint, p.Mac, p.Os);
+}
+
+public sealed class IncomingTransferRequest
+{
+    public required TransferJob Job { get; init; }
+    public required string PeerName { get; init; }
+    public required string PeerOs { get; init; }
+    public required string PeerAddress { get; init; }
+    public string? PeerMac { get; init; }
+    public required string Fingerprint { get; init; }
+    /// <summary>Six digits, formatted "123 456". Must match the code shown on the sending PC.</summary>
+    public required string PairingCode { get; init; }
+    public int FileCount { get; init; }
+    public long TotalBytes { get; init; }
+    public IReadOnlyList<string> SampleNames { get; init; } = Array.Empty<string>();
+    public bool PeerIsTrusted { get; init; }
+}
+
+public sealed record ApprovalResult(bool Accepted, bool RememberDevice = false);
+
+/// <summary>
+/// Facade of the transfer engine: TLS listener for incoming sessions + factory for outgoing ones.
+/// Each transfer = 1 control connection + N parallel data connections (default 4), 4 MiB chunks,
+/// out-of-order chunk writes at absolute offsets, single-pass SHA-256 on the sender, re-verification from disk on the receiver.
+/// </summary>
+public sealed class FileTransferService : IAsyncDisposable
+{
+    internal SettingsStore Settings { get; }
+    internal AuditDatabase Audit { get; }
+    internal DeviceCertificate Cert { get; }
+    internal DeviceIdentity Self { get; }
+
+    private readonly List<TransferJob> _jobs = new();
+    private readonly object _jobsLock = new();
+    private readonly ConcurrentDictionary<string, ReceiveSession> _receiveSessions = new();
+    private readonly SemaphoreSlim _preAuth = new(16, 16);
+    private TcpListener? _listener;
+    private CancellationTokenSource? _cts;
+    private Task? _acceptTask;
+
+    /// <summary>Set by the UI. Must return quickly if the user declines; times out after 2 minutes.</summary>
+    public Func<IncomingTransferRequest, Task<ApprovalResult>>? ApprovalHandler { get; set; }
+
+    public event Action<TransferJob>? JobAdded;
+    public DateTime LastActivityUtc { get; private set; } = DateTime.UtcNow;
+    public bool IsListening => _listener != null;
+
+    public FileTransferService(SettingsStore settings, AuditDatabase audit, DeviceCertificate cert, DeviceIdentity self)
+    {
+        Settings = settings; Audit = audit; Cert = cert; Self = self;
+    }
+
+    public IReadOnlyList<TransferJob> Jobs { get { lock (_jobsLock) return _jobs.ToList(); } }
+    public int ActiveJobCount { get { lock (_jobsLock) return _jobs.Count(j => j.IsActive); } }
+
+    internal void TouchActivity() => LastActivityUtc = DateTime.UtcNow;
+
+    internal void Register(TransferJob job)
+    {
+        lock (_jobsLock) _jobs.Add(job);
+        job.Updated += j => { if (j.IsActive) TouchActivity(); };
+        TouchActivity();
+        JobAdded?.Invoke(job);
+    }
+
+    public void RemoveFinishedJobs()
+    {
+        lock (_jobsLock) _jobs.RemoveAll(j => j.IsFinished);
+    }
+
+    // ================================================================================ outgoing
+
+    public TransferJob Send(PeerEndpoint peer, IReadOnlyList<string> paths)
+    {
+        var job = new TransferJob
+        {
+            Direction = TransferDirection.Send, PeerName = peer.Name, PeerAddress = peer.Address.ToString(),
+            PeerMac = peer.Mac, PeerDeviceId = peer.DeviceId, PeerFingerprint = peer.Fingerprint,
+        };
+        Register(job);
+        var session = new SendSession(this, job, peer, paths.ToList());
+        _ = Task.Run(session.StartAsync);
+        return job;
+    }
+
+    // ================================================================================ incoming
+
+    public void StartListening()
+    {
+        if (_listener != null) return;
+        var l = new TcpListener(IPAddress.Any, Settings.Current.TransferPort);
+        l.Start(32);
+        _listener = l;
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        _acceptTask = Task.Run(async () =>
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    var tcp = await l.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                    _ = Task.Run(() => HandleConnectionAsync(tcp, ct));
+                }
+                catch (OperationCanceledException) { break; }
+                catch (ObjectDisposedException) { break; }
+                catch (SocketException) { await Task.Delay(100, CancellationToken.None).ConfigureAwait(false); }
+            }
+        });
+    }
+
+    /// <summary>Stops accepting, and parks running transfers as "Interrupted" (partial data is kept for resume).</summary>
+    public async Task StopListeningAsync()
+    {
+        _cts?.Cancel();
+        try { _listener?.Stop(); } catch { }
+        _listener = null;
+        foreach (var job in Jobs.Where(j => j.IsActive)) job.InterruptHook?.Invoke();
+        try { if (_acceptTask != null) await _acceptTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        await Task.Delay(300).ConfigureAwait(false);      // give sessions a moment to persist resume state
+        _acceptTask = null; _cts = null;
+    }
+
+    private async Task HandleConnectionAsync(TcpClient tcp, CancellationToken ct)
+    {
+        bool holdingPreAuth = false;
+        try
+        {
+            if (!await _preAuth.WaitAsync(0).ConfigureAwait(false)) { tcp.Dispose(); return; }   // flood protection
+            holdingPreAuth = true;
+
+            tcp.NoDelay = true;
+            tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            using var authCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            authCts.CancelAfter(TimeSpan.FromSeconds(10));
+
+            var (ssl, peerFp) = await AuthenticateServerAsync(tcp.GetStream(), authCts.Token).ConfigureAwait(false);
+            var ctl = new ControlChannel(ssl);
+            var first = await ctl.ReceiveAsync(authCts.Token, Proto.MaxPreAuthBytes).ConfigureAwait(false);
+            _preAuth.Release(); holdingPreAuth = false;
+
+            var remote = (IPEndPoint)tcp.Client.RemoteEndPoint!;
+            switch (first.T)
+            {
+                case "hello":
+                    await new ReceiveSession(this, tcp, ssl, ctl, peerFp, remote, first).RunAsync(ct).ConfigureAwait(false);
+                    break;
+                case "data_hello":
+                    await AttachDataStreamAsync(first, ssl, ctl, peerFp, tcp, ct).ConfigureAwait(false);
+                    break;
+                default:
+                    tcp.Dispose();
+                    break;
+            }
+        }
+        catch (Exception)
+        {
+            try { tcp.Dispose(); } catch { }
+        }
+        finally { if (holdingPreAuth) _preAuth.Release(); }
+    }
+
+    internal void RegisterReceive(string sessionId, ReceiveSession s) => _receiveSessions[sessionId] = s;
+    internal void UnregisterReceive(string sessionId) => _receiveSessions.TryRemove(sessionId, out _);
+
+    private async Task AttachDataStreamAsync(Msg hello, SslStream ssl, ControlChannel ctl, string peerFp, TcpClient tcp, CancellationToken ct)
+    {
+        if (hello.SessionId == null || !_receiveSessions.TryGetValue(hello.SessionId, out var session) ||
+            !session.ValidateDataHello(hello.Token, peerFp))
+        {
+            await ctl.SendAsync(new Msg { T = "error", Error = "unknown session" }, ct).ConfigureAwait(false);
+            tcp.Dispose();
+            return;
+        }
+        await ctl.SendAsync(new Msg { T = "ok" }, ct).ConfigureAwait(false);
+        tcp.ReceiveBufferSize = 1 << 20;
+        await session.RunDataStreamAsync(ssl, tcp).ConfigureAwait(false);
+    }
+
+    // ================================================================================ TLS helpers
+
+    internal async Task<(SslStream ssl, string remoteFingerprint)> AuthenticateClientAsync(Stream raw, string? expectedFingerprint, CancellationToken ct)
+    {
+        string remoteFp = "";
+        var ssl = new SslStream(raw, false);
+        await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+        {
+            TargetHost = "airbridge.local",
+            ClientCertificates = new System.Security.Cryptography.X509Certificates.X509CertificateCollection { Cert.Certificate },
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            CertificateRevocationCheckMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck,
+            // Self-signed on purpose: trust = pinned fingerprint from discovery + the pairing code the humans compare.
+            RemoteCertificateValidationCallback = (_, cert, _, _) =>
+            {
+                if (cert == null) return false;
+                remoteFp = DeviceCertificate.FingerprintOf(cert);
+                return string.IsNullOrEmpty(expectedFingerprint) || string.Equals(remoteFp, expectedFingerprint, StringComparison.OrdinalIgnoreCase);
+            },
+        }, ct).ConfigureAwait(false);
+        return (ssl, remoteFp);
+    }
+
+    internal async Task<(SslStream ssl, string remoteFingerprint)> AuthenticateServerAsync(Stream raw, CancellationToken ct)
+    {
+        string remoteFp = "";
+        var ssl = new SslStream(raw, false);
+        await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificate = Cert.Certificate,
+            ClientCertificateRequired = true,
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            CertificateRevocationCheckMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck,
+            RemoteCertificateValidationCallback = (_, cert, _, _) =>
+            {
+                if (cert == null) return false;
+                remoteFp = DeviceCertificate.FingerprintOf(cert);
+                return true;
+            },
+        }, ct).ConfigureAwait(false);
+        return (ssl, remoteFp);
+    }
+
+    // ================================================================================ audit helpers
+
+    internal void LogFile(TransferJob job, FileProgress f, string status)
+    {
+        double? mbps = null; long? ms = null;
+        if (f.StartedUtc != null && f.CompletedUtc != null)
+        {
+            ms = (long)(f.CompletedUtc.Value - f.StartedUtc.Value).TotalMilliseconds;
+            if (!f.FullyResumed && ms > 0) mbps = f.Size / 1_000_000.0 / (ms.Value / 1000.0);
+        }
+        Audit.Log(new AuditEntry
+        {
+            Category = AuditCategory.Transfer,
+            Action = job.Direction == TransferDirection.Send ? "FileSent" : "FileReceived",
+            Status = status,
+            Summary = $"{(job.Direction == TransferDirection.Send ? "Sent to" : "Received from")} {job.PeerName}: {f.Path}",
+            Direction = job.Direction.ToString(), FileName = f.Path, SizeBytes = f.Size, SpeedMBps = mbps, DurationMs = ms,
+            Sha256 = f.Sha256,
+            HashStatus = f.Status switch { FileStatus.Verified => "Verified", FileStatus.HashMismatch => "MISMATCH", _ => "Not verified" },
+            PeerName = job.PeerName, PeerIp = job.PeerAddress, PeerMac = job.PeerMac, PeerDeviceId = job.PeerDeviceId,
+        });
+    }
+
+    internal void LogJob(TransferJob job)
+    {
+        double secs = Math.Max(0.001, job.Elapsed.TotalSeconds);
+        long moved = Math.Max(0, job.TransferredBytes - job.ResumedBytes);
+        Audit.Log(new AuditEntry
+        {
+            Category = AuditCategory.Transfer,
+            Action = $"Transfer{job.Status}",
+            Status = job.Status == TransferStatus.Completed ? "OK" : job.Status is TransferStatus.Cancelled or TransferStatus.Declined or TransferStatus.Interrupted ? "Warning" : "Error",
+            Summary = $"{(job.Direction == TransferDirection.Send ? "Send to" : "Receive from")} {job.PeerName}: {job.Title} - {job.Status}" +
+                      (job.Error != null ? $" ({job.Error})" : ""),
+            Direction = job.Direction.ToString(), SizeBytes = job.TotalBytes, DurationMs = (long)(secs * 1000),
+            SpeedMBps = moved / 1_000_000.0 / secs,
+            PeerName = job.PeerName, PeerIp = job.PeerAddress, PeerMac = job.PeerMac, PeerDeviceId = job.PeerDeviceId,
+        });
+    }
+
+    internal bool IsTrusted(string fingerprint) => Settings.Current.AutoAcceptTrusted && Audit.IsTrusted(fingerprint);
+
+    public async ValueTask DisposeAsync() => await StopListeningAsync().ConfigureAwait(false);
+}

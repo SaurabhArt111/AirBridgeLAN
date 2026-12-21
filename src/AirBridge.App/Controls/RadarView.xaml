@@ -1,0 +1,18 @@
+<UserControl
+    x:Class="AirBridge.App.Controls.RadarView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- AirDrop-style radar: three rings pulse outward from "this PC" while Transfer Mode is active. -->
+    <Grid Width="260" Height="260">
+        <Ellipse x:Name="Ring1" Width="260" Height="260" Stroke="{ThemeResource AccentFillColorDefaultBrush}" StrokeThickness="1.5" />
+        <Ellipse x:Name="Ring2" Width="260" Height="260" Stroke="{ThemeResource AccentFillColorDefaultBrush}" StrokeThickness="1.5" />
+        <Ellipse x:Name="Ring3" Width="260" Height="260" Stroke="{ThemeResource AccentFillColorDefaultBrush}" StrokeThickness="1.5" />
+
+        <Ellipse Width="150" Height="150" Fill="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.10" />
+        <Grid Width="84" Height="84">
+            <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+            <FontIcon Glyph="&#xE839;" FontSize="34" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+        </Grid>
+    </Grid>
+</UserControl>

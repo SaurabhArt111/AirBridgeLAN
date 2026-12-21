@@ -1,0 +1,189 @@
+<Page
+    x:Class="AirBridge.App.Views.TransferHubPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctl="using:AirBridge.App.Controls"
+    xmlns:svc="using:AirBridge.App.Services"
+    xmlns:vm="using:AirBridge.App.ViewModels"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <!-- One discovered PC: AirDrop-style avatar. Dropping files on it sends them straight to that PC. -->
+        <DataTemplate x:Key="PeerTemplate" x:DataType="vm:PeerViewModel">
+            <Border Width="176" Padding="14,16" CornerRadius="14" BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    AllowDrop="True" Tag="{x:Bind}"
+                    DragOver="Peer_DragOver" DragLeave="Peer_DragLeave" Drop="Peer_Drop">
+                <StackPanel Spacing="8" HorizontalAlignment="Center">
+                    <Grid Width="68" Height="68">
+                        <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                        <TextBlock Text="{x:Bind Initials, Mode=OneWay}" FontSize="24" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" HorizontalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                    <TextBlock Text="{x:Bind Os, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}"
+                               HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                    <Border CornerRadius="10" Padding="9,3" HorizontalAlignment="Center"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="{x:Bind LinkGlyph, Mode=OneWay}" FontSize="12" />
+                            <TextBlock Text="{x:Bind Link, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="{x:Bind Address, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Drop files to send" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" Opacity="0.7" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="PendingPeerTemplate" x:DataType="vm:PeerViewModel">
+            <Button Content="{x:Bind Name, Mode=OneWay}" Margin="0,0,8,8" Click="PendingPeer_Click" Tag="{x:Bind}" />
+        </DataTemplate>
+    </Page.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid Padding="36,8,36,36">
+            <!-- Centre column grows to MaxWidth and stays centred; the outer star columns soak up the rest. -->
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10000*" MaxWidth="1040" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="1" Spacing="20">
+
+            <!-- Header -->
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Transfer Hub" Style="{StaticResource PageTitleStyle}" />
+                    <TextBlock Text="Send files between PCs over a cable or an offline network. No internet needed."
+                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+                </StackPanel>
+                <ctl:StatusPill Grid.Column="1" VerticalAlignment="Center"
+                                Kind="{x:Bind ViewModel.Shell.StatusKind, Mode=OneWay}"
+                                Text="{x:Bind ViewModel.Shell.StatusText, Mode=OneWay}" />
+            </Grid>
+
+            <!-- Radar + nearby PCs -->
+            <Border Style="{StaticResource CardStyle}" Padding="24">
+                <StackPanel Spacing="18" HorizontalAlignment="Stretch">
+
+                    <ctl:RadarView HorizontalAlignment="Center" IsActive="{x:Bind ViewModel.Shell.IsActive, Mode=OneWay}" />
+
+                    <!-- Off -->
+                    <StackPanel Spacing="10" HorizontalAlignment="Center"
+                                Visibility="{x:Bind svc:Fn.VisNot(ViewModel.Shell.IsActive), Mode=OneWay}">
+                        <TextBlock Text="Transfer Mode is off" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Your PC is invisible on the network and Windows settings are untouched."
+                                   Style="{StaticResource SecondaryTextStyle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                        <ComboBox Header="Network adapter" HorizontalAlignment="Center" MinWidth="320"
+                                  ItemsSource="{x:Bind ViewModel.Shell.Adapters}"
+                                  SelectedItem="{x:Bind ViewModel.Shell.SelectedAdapter, Mode=TwoWay}"
+                                  Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.HasMultipleAdapters), Mode=OneWay}" />
+                        <Button Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" Padding="22,10"
+                                Command="{x:Bind ViewModel.Shell.ActivateCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE768;" FontSize="14" />
+                                <TextBlock Text="Start Transfer Mode" />
+                            </StackPanel>
+                        </Button>
+                        <!-- Three reassurance chips -->
+                        <Grid ColumnSpacing="8" MaxWidth="600" HorizontalAlignment="Stretch" Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border CornerRadius="8" Padding="12,10" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE839;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="Private cable or LAN only" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" CornerRadius="8" Padding="12,10" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE72E;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="Encrypted and SHA-256 checked" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" CornerRadius="8" Padding="12,10" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE777;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="Windows settings restored after" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <TextBlock Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520"
+                                   Text="Starting temporarily sets the network to Private, gives a direct cable a private IP if no DHCP server exists, and opens one scoped firewall rule. Everything is restored when you stop or close the app." />
+                    </StackPanel>
+
+                    <!-- On: link info -->
+                    <StackPanel Spacing="14" Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.IsActive), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                            <Border CornerRadius="10" Padding="10,4" Background="{ThemeResource SystemFillColorAttentionBackgroundBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE839;" FontSize="13" />
+                                    <TextBlock Text="{x:Bind ViewModel.Shell.LinkBadge, Mode=OneWay}" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock VerticalAlignment="Center" Style="{StaticResource SecondaryTextStyle}">
+                                <Run Text="{x:Bind ViewModel.Shell.AdapterText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{x:Bind ViewModel.Shell.LocalIpText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{x:Bind ViewModel.Shell.SubnetText, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+
+                        <TextBlock HorizontalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap"
+                                   Text="Looking for nearby PCs… Start Transfer Mode on the other PC too."
+                                   Visibility="{x:Bind svc:Fn.Vis(ViewModel.IsSearching), Mode=OneWay}" />
+
+                        <GridView ItemsSource="{x:Bind ViewModel.Peers}" ItemTemplate="{StaticResource PeerTemplate}"
+                                  SelectionMode="None" IsItemClickEnabled="False" HorizontalAlignment="Center"
+                                  Visibility="{x:Bind svc:Fn.Vis(ViewModel.HasPeers), Mode=OneWay}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Drop zone: the dashed outline fills the whole area, the content is inset from it with Margin (not Padding). -->
+            <Border Style="{StaticResource CardStyle}" x:Name="DropZone" AllowDrop="True" Padding="14"
+                    DragOver="Zone_DragOver" DragLeave="Zone_DragLeave" Drop="Zone_Drop">
+                <Grid MinHeight="200">
+                    <Rectangle RadiusX="10" RadiusY="10" StrokeDashArray="5 4" StrokeThickness="1.5"
+                               Stroke="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+                    <StackPanel Spacing="10" Margin="28,26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE896;" FontSize="30" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Drop files or folders here" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                        <TextBlock Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
+                                   Text="Large files and whole folders are fine. Drop onto a PC above to send directly, or here and then pick the PC." />
+                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,6,0,0">
+                            <Button Content="Browse files…" Click="BrowseFiles_Click" />
+                            <Button Content="Browse folder…" Click="BrowseFolder_Click" />
+                        </StackPanel>
+
+                        <!-- Items waiting for a destination -->
+                        <StackPanel Spacing="6" HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="{x:Bind svc:Fn.Vis(ViewModel.HasPending), Mode=OneWay}">
+                            <TextBlock Text="{x:Bind ViewModel.PendingSummary, Mode=OneWay}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.Peers}" ItemTemplate="{StaticResource PendingPeerTemplate}" HorizontalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                            <Button Content="Clear" Command="{x:Bind ViewModel.ClearPendingCommand}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.Message), Mode=OneWay}" IsClosable="False" Severity="Informational"
+                     Message="{x:Bind ViewModel.Message, Mode=OneWay}" />
+        </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

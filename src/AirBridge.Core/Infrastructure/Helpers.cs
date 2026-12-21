@@ -1,0 +1,165 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace AirBridge.Core.Infrastructure;
+
+/// <summary>Cross-process lock built on an exclusive file handle (usable across awaits, unlike Mutex).</summary>
+public sealed class CrossProcessLock : IDisposable
+{
+    private FileStream? _fs;
+    private CrossProcessLock(FileStream fs) => _fs = fs;
+
+    public static async Task<CrossProcessLock> AcquireAsync(string path, TimeSpan timeout, CancellationToken ct = default)
+    {
+        AppPaths.EnsureCreated();
+        var deadline = DateTime.UtcNow + timeout;
+        while (true)
+        {
+            try
+            {
+                var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                    1, FileOptions.DeleteOnClose);
+                return new CrossProcessLock(fs);
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(250, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public void Dispose() { _fs?.Dispose(); _fs = null; }
+}
+
+/// <summary>DPAPI wrapper (machine scope so the elevated app, the watchdog and recovery all can decrypt).</summary>
+public static class Dpapi
+{
+    public static byte[] Protect(byte[] data) =>
+        ProtectedData.Protect(data, null, DataProtectionScope.LocalMachine);
+
+    public static byte[] Unprotect(byte[] data) =>
+        ProtectedData.Unprotect(data, null, DataProtectionScope.LocalMachine);
+}
+
+public static class IPv4Util
+{
+    public static uint ToUInt(IPAddress ip)
+    {
+        var b = ip.GetAddressBytes();
+        return (uint)(b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]);
+    }
+
+    public static IPAddress FromUInt(uint v) =>
+        new(new[] { (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v });
+
+    public static IPAddress Network(IPAddress ip, IPAddress mask) => FromUInt(ToUInt(ip) & ToUInt(mask));
+
+    public static IPAddress DirectedBroadcast(IPAddress ip, IPAddress mask) =>
+        FromUInt(ToUInt(ip) | ~ToUInt(mask));
+
+    public static int PrefixLength(IPAddress mask)
+    {
+        uint m = ToUInt(mask);
+        int n = 0;
+        while ((m & 0x80000000) != 0) { n++; m <<= 1; }
+        return n;
+    }
+
+    public static bool IsLinkLocal(IPAddress ip)
+    {
+        var b = ip.GetAddressBytes();
+        return b.Length == 4 && b[0] == 169 && b[1] == 254;
+    }
+
+    public static bool Overlaps(IPAddress netA, IPAddress maskA, IPAddress netB, IPAddress maskB)
+    {
+        uint common = ToUInt(maskA) & ToUInt(maskB);
+        return (ToUInt(netA) & common) == (ToUInt(netB) & common);
+    }
+
+    public static string Cidr(IPAddress ip, IPAddress mask) => $"{Network(ip, mask)}/{PrefixLength(mask)}";
+}
+
+public static class LinkInfo
+{
+    public static bool IsLikelyVirtual(NetworkInterface nic)
+    {
+        string d = (nic.Description + " " + nic.Name).ToLowerInvariant();
+        string[] markers = { "virtual", "vmware", "virtualbox", "hyper-v", "vethernet", "tap-", "tap ", "loopback",
+            "bluetooth", "npcap", "wan miniport", "tunnel", "vpn", "wireguard", "tailscale", "zerotier", "docker", "wsl" };
+        return markers.Any(d.Contains);
+    }
+
+    public static bool IsUsableType(NetworkInterface nic) =>
+        nic.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
+            or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT
+            or NetworkInterfaceType.Wireless80211;
+
+    public static string FormatSpeed(long bps)
+    {
+        if (bps <= 0) return "";
+        if (bps >= 1_000_000_000) return $"{bps / 1_000_000_000.0:0.#} Gbps";
+        return $"{bps / 1_000_000.0:0} Mbps";
+    }
+
+    /// <summary>e.g. "1 Gbps Ethernet" or "Wi-Fi 866 Mbps".</summary>
+    public static string Describe(NetworkInterface nic)
+    {
+        string speed = FormatSpeed(nic.Speed);
+        return nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211
+            ? (speed.Length > 0 ? $"Wi-Fi {speed}" : "Wi-Fi")
+            : (speed.Length > 0 ? $"{speed} Ethernet" : "Ethernet");
+    }
+
+    public static string FormatMac(PhysicalAddress? mac)
+    {
+        var b = mac?.GetAddressBytes() ?? Array.Empty<byte>();
+        return b.Length == 0 ? "" : string.Join("-", b.Select(x => x.ToString("X2")));
+    }
+
+    public static NetworkInterface? FindByLocalAddress(IPAddress ip) =>
+        NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n =>
+            n.GetIPProperties().UnicastAddresses.Any(u => u.Address.Equals(ip)));
+}
+
+/// <summary>Resolves a peer's MAC with ARP (works for same-subnet peers, i.e. exactly our use case).</summary>
+public static class ArpHelper
+{
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    private static extern int SendARP(uint destIp, uint srcIp, byte[] macAddr, ref uint physAddrLen);
+
+    public static string? TryResolveMac(IPAddress ip)
+    {
+        if (!OperatingSystem.IsWindows() || ip.AddressFamily != AddressFamily.InterNetwork) return null;
+        try
+        {
+            var mac = new byte[6];
+            uint len = 6;
+            uint dest = BitConverter.ToUInt32(ip.GetAddressBytes(), 0);
+            return SendARP(dest, 0, mac, ref len) == 0 && len == 6
+                ? string.Join("-", mac.Select(b => b.ToString("X2")))
+                : null;
+        }
+        catch { return null; }
+    }
+}
+
+public sealed record DeviceIdentity(string Id, string Name, string Os)
+{
+    public static DeviceIdentity Create(string deviceId)
+    {
+        var v = Environment.OSVersion.Version;
+        string os = v.Major >= 10 && v.Build >= 22000 ? "Windows 11" : v.Major >= 10 ? "Windows 10" : "Windows";
+        return new DeviceIdentity(deviceId, Environment.MachineName, $"{os} ({v.Major}.{v.Minor}.{v.Build})");
+    }
+}
+
+public static class Hex
+{
+    public static string Sha256Hex(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+    public static string Utf8Sha256Hex(string s) => Sha256Hex(Encoding.UTF8.GetBytes(s));
+}
