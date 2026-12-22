@@ -30,6 +30,8 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty] private string _localIpText = "";
     [ObservableProperty] private string _subnetText = "";
     [ObservableProperty] private string _linkBadge = "";
+    /// <summary>What the active link can deliver in MB/s, in plain words.</summary>
+    [ObservableProperty] private string _speedHint = "";
     [ObservableProperty] private string _autoRevertText = "";
     [ObservableProperty] private string _errorMessage = "";
     [ObservableProperty] private bool _hasError;
@@ -104,6 +106,7 @@ public sealed partial class ShellViewModel : ObservableObject
         LocalIpText = a?.LocalIp ?? "";
         SubnetText = a?.SubnetCidr ?? "";
         LinkBadge = a?.LinkText ?? "";
+        SpeedHint = a == null ? "" : LinkInfo.SpeedHint(a.Kind, a.LinkSpeedBps);
 
         ErrorMessage = _controller.LastError ?? "";
         HasError = !string.IsNullOrEmpty(ErrorMessage);

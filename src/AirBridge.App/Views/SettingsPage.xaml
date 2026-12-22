@@ -31,6 +31,33 @@
                 </StackPanel>
             </Border>
 
+            <!-- Windows integration -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Quick sending" Style="{StaticResource SectionTitleStyle}" />
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="&quot;Send with AirBridge&quot; in the right-click menu of files and folders" TextWrapping="Wrap" />
+                        <TextBlock Text="{x:Bind ViewModel.MenuStatus, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button Content="Add to menu" Command="{x:Bind ViewModel.InstallMenuCommand}" IsEnabled="{x:Bind ViewModel.IntegrationReady, Mode=OneWay}"
+                                    Visibility="{x:Bind svc:Fn.VisNot(ViewModel.MenuInstalled), Mode=OneWay}" />
+                            <Button Content="Remove from menu" Command="{x:Bind ViewModel.RemoveMenuCommand}" IsEnabled="{x:Bind ViewModel.IntegrationReady, Mode=OneWay}"
+                                    Visibility="{x:Bind svc:Fn.Vis(ViewModel.MenuInstalled), Mode=OneWay}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <ToggleSwitch Header="Turn on Transfer Mode when I choose &quot;Send with AirBridge&quot;"
+                                  IsOn="{x:Bind ViewModel.AutoStartOnShellSend, Mode=TwoWay}" OnContent="On" OffContent="Off - I start it myself" />
+                    <ToggleSwitch Header="Start with Windows, hidden in the notification area"
+                                  IsOn="{x:Bind ViewModel.StartWithWindows, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.IntegrationReady, Mode=OneWay}"
+                                  OnContent="On (Transfer Mode stays off until you turn it on)" OffContent="Off" />
+                    <ToggleSwitch Header="Closing the window keeps AirBridge in the notification area"
+                                  IsOn="{x:Bind ViewModel.CloseToTray, Mode=TwoWay}"
+                                  OnContent="On - an active Transfer Mode keeps running; quit from the icon's menu" OffContent="Off - closing restores the network settings and quits" />
+                    <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.IntegrationMessage), Mode=OneWay}" IsClosable="False" Severity="Warning"
+                             Message="{x:Bind ViewModel.IntegrationMessage, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
             <!-- Receiving -->
             <Border Style="{StaticResource CardStyle}">
                 <StackPanel Spacing="12">
@@ -71,12 +98,14 @@
                         <NumberBox Header="Transfer port (TCP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.TransferPort, Mode=TwoWay}" Width="170" />
                         <NumberBox Header="Discovery port (UDP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.DiscoveryPort, Mode=TwoWay}" Width="170" />
                     </StackPanel>
+                    <ToggleSwitch Header="Tune parallel streams to the link speed" IsOn="{x:Bind ViewModel.AutoTuneStreams, Mode=TwoWay}"
+                                  OnContent="On - 4 for 1 Gbps, 6 for 2.5 / 5 Gbps, 8 above" OffContent="Off - use the number below" />
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <NumberBox Header="Parallel streams" Minimum="1" Maximum="16" SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.ParallelStreams, Mode=TwoWay}" Width="170" />
+                        <NumberBox Header="Parallel streams" IsEnabled="{x:Bind ViewModel.ManualStreams, Mode=OneWay}" Minimum="1" Maximum="16" SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.ParallelStreams, Mode=TwoWay}" Width="170" />
                         <NumberBox Header="Chunk size (MiB)" Minimum="1" Maximum="32" SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.ChunkSizeMiB, Mode=TwoWay}" Width="170" />
                     </StackPanel>
                     <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
-                               Text="4 streams × 4 MiB is right for Gigabit Ethernet. Try 8 streams for 2.5/10 GbE." />
+                               Text="More streams do not make a 1 Gbps link faster: 4 already fill it. The sending PC decides." />
                 </StackPanel>
             </Border>
 

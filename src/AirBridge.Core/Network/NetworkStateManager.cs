@@ -57,7 +57,7 @@ public sealed class NetworkStateManager
             .Select(n => new AdapterCandidate
             {
                 Id = n.Id, Name = n.Name, Description = n.Description, Mac = LinkInfo.FormatMac(n.GetPhysicalAddress()),
-                SpeedBps = n.Speed, LinkText = LinkInfo.Describe(n),
+                SpeedBps = n.Speed, LinkText = LinkInfo.Describe(n), Kind = LinkInfo.KindOf(n),
                 IsWireless = n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211,
                 LooksVirtual = LinkInfo.IsLikelyVirtual(n),
                 HasGateway = n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork
@@ -181,7 +181,7 @@ public sealed class NetworkStateManager
         {
             AdapterName = snap.Name, AdapterId = nic.Id, LocalIp = ipText, SubnetMask = maskText,
             SubnetCidr = IPv4Util.Cidr(ua.Address, ua.IPv4Mask), Mac = snap.Mac,
-            LinkText = LinkInfo.Describe(live), LinkSpeedBps = live.Speed,
+            LinkText = LinkInfo.Describe(live), LinkSpeedBps = live.Speed, Kind = LinkInfo.KindOf(live),
             UsedStaticAddress = state.ChangedIp, ChangedCategory = changedCategory, Warnings = warnings,
         };
     }

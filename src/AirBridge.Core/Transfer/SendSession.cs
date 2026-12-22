@@ -29,6 +29,9 @@ internal sealed class SendSession
     private ControlChannel? _ctl;
     private bool _userCancelled, _remoteCancelled, _interrupted, _accepted;
     private int _running;
+    private volatile bool _allResolved;      // every file has its final result: closing sockets are no longer errors
+    private int _finalResults;
+    private Channel<FileProgress> _again = Channel.CreateUnbounded<FileProgress>();
     private readonly List<IDisposable> _disposables = new();
 
     public SendSession(FileTransferService svc, TransferJob job, PeerEndpoint peer, List<string> paths)
@@ -60,7 +63,7 @@ internal sealed class SendSession
             _job.SetStatus(TransferStatus.Transferring);
             await TrySend(new Msg { T = "resume" }).ConfigureAwait(false);
         }
-        else if (_job.Status == TransferStatus.Interrupted)
+        else if (_job.Status is TransferStatus.Interrupted or TransferStatus.Failed)
         {
             // Connection was lost / Transfer Mode stopped: reconnect; the receiver tells us which chunks it already has.
             _ = Task.Run(RunAsync);       // fire-and-forget: the UI command must return immediately
@@ -90,6 +93,8 @@ internal sealed class SendSession
         _cts = new CancellationTokenSource();
         _gate = new PauseGate();
         _userCancelled = _remoteCancelled = _interrupted = _accepted = false;
+        _allResolved = false; _finalResults = 0;
+        _again = Channel.CreateUnbounded<FileProgress>();
         _job.ResetForRetry();
         var ct = _cts.Token;
 
@@ -121,8 +126,11 @@ internal sealed class SendSession
 
             _job.SetStatus(TransferStatus.WaitingForAccept);
             int chunkSize = _svc.Settings.Current.ChunkSizeMiB * 1024 * 1024;
-            int streams = _svc.Settings.Current.ParallelStreams;
-            await ctl.SendAsync(new Msg { T = "request", Files = _manifest, Total = _job.TotalBytes, ChunkSize = chunkSize, Streams = streams }, ct).ConfigureAwait(false);
+            var nic = LinkInfo.FindByLocalAddress(((System.Net.IPEndPoint)tcp.Client.LocalEndPoint!).Address);
+            _job.LinkText = nic == null ? "" : LinkInfo.Describe(nic);
+            int streams = _svc.Settings.Current.AutoTuneStreams && nic != null
+                ? LinkInfo.StreamsFor(nic.Speed) : _svc.Settings.Current.ParallelStreams;
+            await ctl.SendAsync(new Msg { T = "request", Files = _manifest, Total = _job.TotalBytes, ChunkSize = chunkSize, Streams = streams, CanRetry = true }, ct).ConfigureAwait(false);
 
             var resp = await ctl.ReceiveAsync(TimeSpan.FromMinutes(3), ct).ConfigureAwait(false);   // a human has to click Accept
             if (resp.T == "decline")
@@ -149,7 +157,7 @@ internal sealed class SendSession
 
             bool allOk = _job.Files.All(f => f.Status == FileStatus.Verified);
             _job.SetStatus(allOk ? TransferStatus.Completed : TransferStatus.Failed,
-                allOk ? null : $"{_job.Files.Count(f => f.Status != FileStatus.Verified)} file(s) failed verification.");
+                allOk ? null : _job.FailureText());
         }
         catch (Exception ex)
         {
@@ -235,7 +243,7 @@ internal sealed class SendSession
         long resumed = 0;
         foreach (var f in _job.Files)
         {
-            f.Status = FileStatus.Pending; f.FullyResumed = false;
+            f.Status = FileStatus.Pending; f.FullyResumed = false; f.Error = null; f.CompletedUtc = null;
             int count = Bits.ChunkCount(f.Size, chunkSize);
             var r = entries?.FirstOrDefault(e => e.Id == f.Id);
             if (r == null) continue;
@@ -275,6 +283,7 @@ internal sealed class SendSession
         async Task Guard(Func<Task> body)
         {
             try { await body().ConfigureAwait(false); }
+            catch (Exception) when (_allResolved && !_userCancelled) { }     // receiver hung up after the last result: fine
             catch (Exception ex)
             {
                 Interlocked.CompareExchange(ref firstError, ex, null);
@@ -305,6 +314,17 @@ internal sealed class SendSession
     {
         foreach (var f in _job.Files)
         {
+            resume.TryGetValue(f.Id, out var done);
+            await SendFileAsync(ctl, writer, f, done, chunkSize, ct).ConfigureAwait(false);
+        }
+        // Stay available until every file has its FINAL result: the receiver may ask for single files again.
+        await foreach (var f in _again.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            await SendFileAsync(ctl, writer, f, null, chunkSize, ct).ConfigureAwait(false);
+        writer.Complete();
+    }
+
+    private async Task SendFileAsync(ControlChannel ctl, ChannelWriter<Chunk> writer, FileProgress f, bool[]? done, int chunkSize, CancellationToken ct)
+    {
             ct.ThrowIfCancellationRequested();
             f.Status = FileStatus.Transferring; f.StartedUtc = DateTime.UtcNow;
             _job.CurrentFile = f.Path; _job.Raise();
@@ -314,7 +334,6 @@ internal sealed class SendSession
             if (RandomAccess.GetLength(handle) != f.Size) throw new IOException($"'{f.Path}' changed while it was being sent.");
 
             using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            resume.TryGetValue(f.Id, out var done);
             int count = Bits.ChunkCount(f.Size, chunkSize);
 
             for (int idx = 0; idx < count; idx++)
@@ -340,8 +359,6 @@ internal sealed class SendSession
 
             f.Sha256 = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
             await ctl.SendAsync(new Msg { T = "filehash", FileId = f.Id, Sha256 = f.Sha256 }, ct).ConfigureAwait(false);
-        }
-        writer.Complete();
     }
 
     private async Task WorkerAsync(SslStream data, ChannelReader<Chunk> reader, CancellationToken ct)
@@ -380,8 +397,16 @@ internal sealed class SendSession
                     if ((uint)m.FileId >= (uint)_job.Files.Count) throw new InvalidDataException("Bad file id from receiver.");
                     var f = _job.Files[m.FileId];
                     f.CompletedUtc = DateTime.UtcNow;
-                    f.Status = m.Ok ? FileStatus.Verified : FileStatus.HashMismatch;
-                    _svc.LogFile(_job, f, m.Ok ? "OK" : "Error");
+                    f.Status = m.Ok ? FileStatus.Verified : m.Reason == "io" ? FileStatus.Failed : FileStatus.HashMismatch;
+                    f.Error = m.Ok ? null : m.Error;
+                    _svc.LogFile(_job, f, m.Ok ? "OK" : m.Retry ? "Warning" : "Error");
+                    if (m.Retry && !m.Ok)
+                    {
+                        f.Status = FileStatus.Pending; f.FullyResumed = false;
+                        _job.AddBytes(-f.Size);
+                        _again.Writer.TryWrite(f);
+                    }
+                    else if (++_finalResults == _job.Files.Count) { _allResolved = true; _again.Writer.TryComplete(); }
                     _job.Raise();
                     break;
                 }

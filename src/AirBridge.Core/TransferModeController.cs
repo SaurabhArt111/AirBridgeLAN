@@ -67,7 +67,7 @@ public sealed class TransferModeController
 
                 _watchdog = TryLaunchWatchdog();          // a second process that reverts even if we are killed
                 _transfer.StartListening();
-                _discovery.Start(s.DiscoveryPort, s.TransferPort, _cert.Fingerprint);
+                _discovery.Start(s.DiscoveryPort, s.TransferPort, _cert.Fingerprint, Active.AdapterId);
 
                 _transfer.TouchActivity();
                 StartIdleTimer();

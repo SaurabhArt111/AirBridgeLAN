@@ -5,6 +5,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 
 namespace AirBridge.Core.Transfer;
@@ -28,7 +29,12 @@ internal sealed class ReceiveSession
         public bool Finalizing;
         public bool Dirty;
         public SafeFileHandle? Handle;
+        public int Attempts;
         public readonly object Lock = new();
+        /// <summary>Held while the file is flushed for the resume state or closed for verification - never both at once.
+        /// (An in-flight flush keeps the exclusive handle open; verifying at that moment failed with a sharing violation.)
+        /// Order: IoLock first, then Lock.</summary>
+        public readonly object IoLock = new();
     }
 
     private sealed class StateFile
@@ -60,6 +66,9 @@ internal sealed class ReceiveSession
     private int _failedFiles;
     private int _doneSent;
     private volatile bool _discardState;     // cancelled: never write resume state again
+    private bool _senderCanRetry;
+    private const int MaxAttempts = 3;
+    private readonly Channel<RecvFile> _verifyQueue = Channel.CreateUnbounded<RecvFile>();
     private readonly TaskCompletionSource _allDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _userCancelled, _remoteCancelled, _interrupted, _finishedOk;
     private Exception? _dataError;          // first failure on any data connection (the real cause behind a later cancellation)
@@ -140,6 +149,8 @@ internal sealed class ReceiveSession
 
             _chunkSize = Math.Clamp(req.ChunkSize, 256 * 1024, 32 * 1024 * 1024);
             int streams = Math.Clamp(req.Streams, 1, 16);
+            _senderCanRetry = req.CanRetry;
+            if (LinkInfo.FindByLocalAddress(((IPEndPoint)_tcp.Client.LocalEndPoint!).Address) is { } nic) _job.LinkText = LinkInfo.Describe(nic);
 
             // Validate the manifest BEFORE the user is even asked.
             string root = _svc.Settings.Current.DownloadFolder;
@@ -207,6 +218,12 @@ internal sealed class ReceiveSession
             _sessionId = Guid.NewGuid().ToString("N");
             _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             _svc.RegisterReceive(_sessionId, this);
+            // Verification runs beside the network, so reading a big file back never stalls the incoming data.
+            for (int i = 0, n = Math.Clamp(Environment.ProcessorCount / 4, 2, 4); i < n; i++)
+            {
+                var v = Task.Run(() => VerifyLoopAsync(ct));
+                lock (_dataTasks) _dataTasks.Add(v);
+            }
             var resume = _files.Where(f => f.DoneCount > 0).Select(f => new ResumeEntry
             {
                 Id = f.Entry.Id, Complete = f.DoneCount == f.ChunkCount && f.ChunkCount > 0, Done = Bits.Encode(f.Done),
@@ -230,10 +247,11 @@ internal sealed class ReceiveSession
         finally
         {
             if (_sessionId.Length > 0) _svc.UnregisterReceive(_sessionId);
-            PersistAllState();
-            CloseHandles();
+            try { _cts.Cancel(); } catch { }
             Task[] dt; lock (_dataTasks) dt = _dataTasks.ToArray();
             try { await Task.WhenAny(Task.WhenAll(dt), Task.Delay(1500)).ConfigureAwait(false); } catch { }
+            PersistAllState();
+            CloseHandles();
             try { _tcp.Dispose(); } catch { }
             foreach (var d in _disposables) try { d.Dispose(); } catch { }
             if (registered) { if (_job.IsFinished || _job.Status == TransferStatus.Interrupted) _svc.LogJob(_job); }
@@ -356,7 +374,7 @@ internal sealed class ReceiveSession
                     if ((uint)m.FileId >= (uint)_files.Length || string.IsNullOrEmpty(m.Sha256) || m.Sha256.Length != 64) throw new InvalidDataException("Bad file hash message.");
                     var f = _files[m.FileId];
                     lock (f.Lock) f.ExpectedHash = m.Sha256.ToLowerInvariant();
-                    await TryFinalizeAsync(f).ConfigureAwait(false);
+                    TryFinalize(f);
                     break;
                 }
                 case "pause": _job.SetStatus(TransferStatus.Paused); break;
@@ -374,7 +392,7 @@ internal sealed class ReceiveSession
         if (Interlocked.Exchange(ref _doneSent, 1) == 1) return;
         bool ok = Volatile.Read(ref _failedFiles) == 0;
         await TrySend(new Msg { T = "done", Ok = ok }).ConfigureAwait(false);
-        _job.SetStatus(ok ? TransferStatus.Completed : TransferStatus.Failed, ok ? null : $"{_failedFiles} file(s) failed verification.");
+        _job.SetStatus(ok ? TransferStatus.Completed : TransferStatus.Failed, ok ? null : _job.FailureText());
         _allDone.TrySetResult();
     }
 
@@ -461,19 +479,55 @@ internal sealed class ReceiveSession
         _job.CurrentFile = f.Entry.Path;
         _job.Files[f.Entry.Id].Status = FileStatus.Transferring;
         _job.Files[f.Entry.Id].StartedUtc ??= DateTime.UtcNow;
-        await TryFinalizeAsync(f).ConfigureAwait(false);
+        TryFinalize(f);
     }
 
     // ------------------------------------------------------------------------------------ verification
 
-    private async Task TryFinalizeAsync(RecvFile f)
+    private void TryFinalize(RecvFile f)
     {
         lock (f.Lock)
         {
             if (f.Finalizing || f.DoneCount < f.ChunkCount || f.ExpectedHash == null) return;
             f.Finalizing = true;
         }
-        await Task.Run(() => FinalizeFileAsync(f)).ConfigureAwait(false);
+        _verifyQueue.Writer.TryWrite(f);
+    }
+
+    private async Task VerifyLoopAsync(CancellationToken ct)
+    {
+        try { await foreach (var f in _verifyQueue.Reader.ReadAllAsync(ct).ConfigureAwait(false)) await FinalizeFileAsync(f).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        // Anything still queued was fully received but not verified: keep its resume state.
+        while (_verifyQueue.Reader.TryRead(out var f)) lock (f.Lock) { f.Finalizing = false; f.Dirty = true; }
+    }
+
+    /// <summary>Antivirus, the search indexer or a preview pane can hold a brand-new file for a moment. Wait instead of failing.</summary>
+    private static async Task<T> WhenUnlockedAsync<T>(Func<T> action, CancellationToken ct)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return action(); }
+            catch (Exception ex) when (attempt < 20 && (ex.GetType() == typeof(IOException) || ex is UnauthorizedAccessException))
+            { await Task.Delay(Math.Min(100 * (attempt + 1), 500), ct).ConfigureAwait(false); }
+        }
+    }
+
+    /// <summary>Forget everything about a file that did not verify, so the sender can send it again.</summary>
+    private void ResetForResend(RecvFile f)
+    {
+        lock (f.IoLock) lock (f.Lock)
+        {
+            try { f.Handle?.Dispose(); } catch { }
+            f.Handle = null;
+            if (f.AlreadyPresent) _job.ResumedBytes -= f.Entry.Size;
+            else { try { File.Delete(f.PartPath); } catch { } }
+            f.AlreadyPresent = false;
+            f.FinalPath = SafePath.UniqueName(f.RequestedPath); f.PartPath = f.FinalPath + ".abpart";
+            Array.Clear(f.Done); f.DoneCount = 0; f.ExpectedHash = null; f.Dirty = false;
+            f.Finalizing = false;
+        }
+        _job.AddBytes(-f.Entry.Size);
     }
 
     private async Task FinalizeFileAsync(RecvFile f)
@@ -481,17 +535,19 @@ internal sealed class ReceiveSession
         var prog = _job.Files[f.Entry.Id];
         prog.StartedUtc ??= DateTime.UtcNow;
         prog.Status = FileStatus.Verifying; _job.Raise();
-        bool ok = false; string actual = "";
+        bool ok = false; string actual = "", reason = "mismatch";
+        string? error = null;
+        f.Attempts++;
         try
         {
-            lock (f.Lock)
+            lock (f.IoLock) lock (f.Lock)
             {
                 if (f.Handle != null) { try { RandomAccess.FlushToDisk(f.Handle); } catch { } f.Handle.Dispose(); f.Handle = null; }
             }
             string path = f.AlreadyPresent ? f.FinalPath : f.PartPath;
             if (!f.AlreadyPresent && f.Entry.Size == 0 && !File.Exists(path)) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.Create(path).Dispose(); }
 
-            await using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous))
+            await using (var fs = await WhenUnlockedAsync(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous), _cts.Token).ConfigureAwait(false))
                 actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, _cts.Token).ConfigureAwait(false)).ToLowerInvariant();
             ok = actual == f.ExpectedHash;
 
@@ -499,22 +555,34 @@ internal sealed class ReceiveSession
             {
                 if (ok)
                 {
-                    File.Move(f.PartPath, f.FinalPath, overwrite: false);
-                    File.SetLastWriteTimeUtc(f.FinalPath, new DateTime(f.Entry.MTimeTicks, DateTimeKind.Utc));
+                    await WhenUnlockedAsync(() => { File.Move(f.PartPath, f.FinalPath, overwrite: false); return true; }, _cts.Token).ConfigureAwait(false);
+                    // The content is verified and in place; a refused timestamp must not turn that into a failure.
+                    try { File.SetLastWriteTimeUtc(f.FinalPath, new DateTime(f.Entry.MTimeTicks, DateTimeKind.Utc)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
                 else { try { File.Delete(f.PartPath); } catch { } }      // corrupt data must never be kept for "resume"
                 try { File.Delete(f.StatePath); } catch { }
             }
         }
-        catch (OperationCanceledException) { lock (f.Lock) f.Finalizing = false; throw; }
-        catch (Exception ex) { ok = false; actual = "error: " + ex.Message; }
+        catch (OperationCanceledException) { lock (f.Lock) { f.Finalizing = false; f.Dirty = true; } throw; }
+        catch (Exception ex) { ok = false; reason = "io"; error = "could not be checked on the receiving PC: " + ex.Message; }
+        if (!ok) error ??= "SHA-256 does not match the original";
 
         prog.Sha256 = ok ? actual : f.ExpectedHash;
-        prog.Status = ok ? FileStatus.Verified : FileStatus.HashMismatch;
+        prog.Status = ok ? FileStatus.Verified : reason == "io" ? FileStatus.Failed : FileStatus.HashMismatch;
+        prog.Error = ok ? null : error;
         prog.CompletedUtc = DateTime.UtcNow;
+        if (!ok && _senderCanRetry && f.Attempts < MaxAttempts)
+        {
+            _svc.LogFile(_job, prog, "Warning");
+            prog.Status = FileStatus.Pending; prog.FullyResumed = false;
+            ResetForResend(f);           // BEFORE the message: the sender may answer immediately
+            await TrySend(new Msg { T = "fileresult", FileId = f.Entry.Id, Ok = false, Retry = true, Reason = reason, Error = error }).ConfigureAwait(false);
+            _job.Raise();
+            return;                      // not resolved yet
+        }
         if (!ok) Interlocked.Increment(ref _failedFiles);
         _svc.LogFile(_job, prog, ok ? "OK" : "Error");
-        await TrySend(new Msg { T = "fileresult", FileId = f.Entry.Id, Ok = ok, Sha256 = ok ? actual : null, Error = ok ? null : "hash mismatch" }).ConfigureAwait(false);
+        await TrySend(new Msg { T = "fileresult", FileId = f.Entry.Id, Ok = ok, Sha256 = ok ? actual : null, Reason = ok ? null : reason, Error = error }).ConfigureAwait(false);
         _job.Raise();
         Interlocked.Increment(ref _resolved);        // only AFTER the result was sent, so "done" can never overtake a fileresult
         await CompleteIfDoneAsync().ConfigureAwait(false);
@@ -534,10 +602,17 @@ internal sealed class ReceiveSession
         if (_discardState) return;
         foreach (var f in _files)
         {
+            if (!f.Dirty) continue;
+            lock (f.IoLock) PersistState(f);
+        }
+    }
+
+    private void PersistState(RecvFile f)
+    {
             bool[] copy; SafeFileHandle? h;
             lock (f.Lock)
             {
-                if (!f.Dirty || f.Finalizing || f.AlreadyPresent || f.DoneCount == 0) continue;
+                if (!f.Dirty || f.Finalizing || f.AlreadyPresent || f.DoneCount == 0) return;
                 copy = (bool[])f.Done.Clone();     // snapshot BEFORE the flush: everything in it is already written
                 f.Dirty = false; h = f.Handle;
             }
@@ -554,12 +629,11 @@ internal sealed class ReceiveSession
                 File.Move(tmp, f.StatePath, overwrite: true);
             }
             catch { lock (f.Lock) f.Dirty = true; }
-        }
     }
 
     private void CloseHandles()
     {
-        foreach (var f in _files) lock (f.Lock) { try { f.Handle?.Dispose(); } catch { } f.Handle = null; }
+        foreach (var f in _files) lock (f.IoLock) lock (f.Lock) { try { f.Handle?.Dispose(); } catch { } f.Handle = null; }
     }
 
     private void DeletePartials()

@@ -1,0 +1,55 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace AirBridge.App.Services;
+
+/// <summary>Opening, revealing and deleting received files.</summary>
+public static class ShellActions
+{
+    /// <summary>
+    /// Opens a file or folder WITHOUT administrator rights. AirBridge itself is elevated; starting a received file directly would run
+    /// it as administrator. explorer.exe passes the request on to the normal desktop shell, which opens it with the user's own rights.
+    /// </summary>
+    public static void OpenAsUser(string path)
+    {
+        if (File.Exists(path) || Directory.Exists(path)) Explorer($"\"{path}\"");
+    }
+
+    public static void Reveal(string path)
+    {
+        if (File.Exists(path) || Directory.Exists(path)) Explorer($"/select,\"{path}\"");
+    }
+
+    public static void OpenUri(string uri) => Explorer($"\"{uri}\"");
+
+    private static void Explorer(string arguments)
+    {
+        string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        try { using var p = Process.Start(new ProcessStartInfo(exe, arguments) { UseShellExecute = false }); }
+        catch (System.ComponentModel.Win32Exception) { /* Explorer is blocked by policy: nothing sensible to do */ }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEOPSTRUCT
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string? pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHFileOperationW(ref SHFILEOPSTRUCT op);
+
+    /// <summary>Moves items to the Recycle Bin. Windows shows its own confirmation, and warns if something is too big for the bin.</summary>
+    public static bool Recycle(IntPtr owner, IEnumerable<string> paths)
+    {
+        string from = string.Concat(paths.Select(p => p + "\0"));
+        if (from.Length == 0) return false;
+        var op = new SHFILEOPSTRUCT { hwnd = owner, wFunc = 3 /* FO_DELETE */, pFrom = from + "\0", fFlags = 0x0040 | 0x4000 /* ALLOWUNDO | WANTNUKEWARNING */ };
+        return SHFileOperationW(ref op) == 0 && !op.fAnyOperationsAborted;
+    }
+}

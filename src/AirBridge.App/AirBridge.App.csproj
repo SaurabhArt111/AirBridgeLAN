@@ -27,7 +27,7 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <PublishReadyToRun>false</PublishReadyToRun>
     <PublishTrimmed>false</PublishTrimmed>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <ApplicationIcon>Assets\AirBridge.ico</ApplicationIcon>
     <!-- Publish output: English only, no symbol files. ReadyToRun is off: it needs an extra download and gains little here. -->
     <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>

@@ -1,0 +1,4 @@
+LIBRARY AirBridge.ShellExt
+EXPORTS
+    DllGetClassObject   PRIVATE
+    DllCanUnloadNow     PRIVATE

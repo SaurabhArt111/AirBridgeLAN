@@ -94,6 +94,7 @@ public sealed partial class TransferItemViewModel : ObservableObject
         bool mismatch = j.Files.Any(f => f.Status == FileStatus.HashMismatch);
         if (total == 0) { HashBadge = HashBadge.None; HashText = ""; }
         else if (mismatch) { HashBadge = HashBadge.Failed; HashText = "SHA-256 mismatch"; }
+        else if (j.Files.Any(f => f.Status == FileStatus.Failed)) { HashBadge = HashBadge.Failed; HashText = "Not every file could be checked"; }
         else if (ok == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "SHA-256 verified" : $"SHA-256 verified · {ok}/{total} files"; }
         else if (j.Files.Any(f => f.Status == FileStatus.Verifying)) { HashBadge = HashBadge.Pending; HashText = $"Verifying SHA-256 · {ok}/{total}"; }
         else { HashBadge = HashBadge.Pending; HashText = $"SHA-256 verified {ok}/{total}"; }
@@ -115,6 +116,8 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
     private readonly List<double> _aggregate = new();
 
     public ObservableCollection<TransferItemViewModel> Items { get; } = new();
+    /// <summary>The two latest, for the quick panel.</summary>
+    public ObservableCollection<TransferItemViewModel> Recent { get; } = new();
 
     [ObservableProperty] private bool _hasItems;
     [ObservableProperty] private string _totalSpeedText = "0.0 MB/s";
@@ -134,8 +137,15 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
     {
         if (Items.Any(i => i.Job == job)) return;
         Items.Insert(0, new TransferItemViewModel(job, _ui));
+        SyncRecent();
         HasItems = true;
         NewTransfer?.Invoke();
+    }
+
+    private void SyncRecent()
+    {
+        Recent.Clear();
+        foreach (var i in Items.Take(2)) Recent.Add(i);
     }
 
     public event Action? NewTransfer;
@@ -159,6 +169,7 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
     {
         _transfer.RemoveFinishedJobs();
         foreach (var i in Items.Where(i => i.IsFinished).ToList()) Items.Remove(i);
+        SyncRecent();
         HasItems = Items.Count > 0;
     }
 }

@@ -49,6 +49,8 @@ public sealed partial class TransferHubViewModel : ObservableObject
     [ObservableProperty] private bool _isSearching;
     [ObservableProperty] private bool _hasPending;
     [ObservableProperty] private string _pendingSummary = "";
+    /// <summary>First few names of the waiting items, one per line.</summary>
+    [ObservableProperty] private string _pendingNames = "";
     [ObservableProperty] private string _message = "";
 
     public event Action? TransferStarted;
@@ -93,15 +95,17 @@ public sealed partial class TransferHubViewModel : ObservableObject
     }
 
     /// <summary>Dropped / browsed items with no target PC yet.</summary>
-    public void SetPending(IEnumerable<string> paths)
+    public void SetPending(IEnumerable<string> paths, bool autoSend = true)
     {
         PendingPaths.Clear();
         foreach (var p in paths.Where(p => File.Exists(p) || Directory.Exists(p))) PendingPaths.Add(p);
         HasPending = PendingPaths.Count > 0;
         PendingSummary = HasPending ? $"{PendingPaths.Count} item(s) ready - choose a PC:" : "";
+        PendingNames = string.Join("\n", PendingPaths.Take(3).Select(p => Path.GetFileName(Path.TrimEndingDirectorySeparator(p)) is { Length: > 0 } n ? n : p))
+                       + (PendingPaths.Count > 3 ? $"\n… and {PendingPaths.Count - 3:N0} more" : "");
         if (!HasPending) return;
         if (!Shell.IsActive) { Message = "Start Transfer Mode, then choose the receiving PC."; return; }
-        if (Peers.Count == 1) SendPendingTo(Peers[0]);
+        if (autoSend && Peers.Count == 1) SendPendingTo(Peers[0]);
     }
 
     [RelayCommand]
@@ -114,6 +118,6 @@ public sealed partial class TransferHubViewModel : ObservableObject
     [RelayCommand]
     private void ClearPending()
     {
-        PendingPaths.Clear(); HasPending = false; PendingSummary = "";
+        PendingPaths.Clear(); HasPending = false; PendingSummary = PendingNames = "";
     }
 }

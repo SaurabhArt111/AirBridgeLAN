@@ -20,6 +20,15 @@ public sealed class AppSettings
     /// <summary>Parallel TCP/TLS data connections per transfer.</summary>
     public int ParallelStreams { get; set; } = 4;
 
+    /// <summary>Pick the number of streams from the link speed of the connection in use (ParallelStreams is then ignored).</summary>
+    public bool AutoTuneStreams { get; set; } = true;
+
+    /// <summary>The window's X hides AirBridge in the notification area instead of quitting.</summary>
+    public bool CloseToTray { get; set; } = false;
+
+    /// <summary>"Send with AirBridge" in the right-click menu also turns Transfer Mode on.</summary>
+    public bool AutoStartOnShellSend { get; set; } = true;
+
     public int ChunkSizeMiB { get; set; } = 4;
 
     /// <summary>Skip the accept prompt for devices that were previously marked as trusted.</summary>

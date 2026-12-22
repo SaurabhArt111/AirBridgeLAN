@@ -65,6 +65,8 @@ public static class Fn
 {
     public static Visibility Vis(bool v) => v ? Visibility.Visible : Visibility.Collapsed;
     public static Visibility VisNot(bool v) => v ? Visibility.Collapsed : Visibility.Visible;
+    /// <summary>Visible when the first condition holds and the second does not.</summary>
+    public static Visibility VisOnlyFirst(bool a, bool b) => Vis(a && !b);
     public static Visibility VisText(string? s) => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible;
     public static bool Not(bool v) => !v;
     public static bool HasText(string? s) => !string.IsNullOrEmpty(s);

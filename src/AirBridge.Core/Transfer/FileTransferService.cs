@@ -247,7 +247,7 @@ public sealed class FileTransferService : IAsyncDisposable
             Category = AuditCategory.Transfer,
             Action = job.Direction == TransferDirection.Send ? "FileSent" : "FileReceived",
             Status = status,
-            Summary = $"{(job.Direction == TransferDirection.Send ? "Sent to" : "Received from")} {job.PeerName}: {f.Path}",
+            Summary = $"{(job.Direction == TransferDirection.Send ? "Sent to" : "Received from")} {job.PeerName}: {f.Path}" + (f.Error != null && status != "OK" ? $" - {f.Error}" : ""),
             Direction = job.Direction.ToString(), FileName = f.Path, SizeBytes = f.Size, SpeedMBps = mbps, DurationMs = ms,
             Sha256 = f.Sha256,
             HashStatus = f.Status switch { FileStatus.Verified => "Verified", FileStatus.HashMismatch => "MISMATCH", _ => "Not verified" },
@@ -264,7 +264,7 @@ public sealed class FileTransferService : IAsyncDisposable
             Category = AuditCategory.Transfer,
             Action = $"Transfer{job.Status}",
             Status = job.Status == TransferStatus.Completed ? "OK" : job.Status is TransferStatus.Cancelled or TransferStatus.Declined or TransferStatus.Interrupted ? "Warning" : "Error",
-            Summary = $"{(job.Direction == TransferDirection.Send ? "Send to" : "Receive from")} {job.PeerName}: {job.Title} - {job.Status}" +
+            Summary = $"{(job.Direction == TransferDirection.Send ? "Send to" : "Receive from")} {job.PeerName}: {job.Title} - {job.Status}" + (job.LinkText.Length > 0 ? $" over {job.LinkText}" : "") +
                       (job.Error != null ? $" ({job.Error})" : ""),
             Direction = job.Direction.ToString(), SizeBytes = job.TotalBytes, DurationMs = (long)(secs * 1000),
             SpeedMBps = moved / 1_000_000.0 / secs,

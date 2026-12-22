@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity type="win32" name="AirBridge.ShellExt" version="1.1.0.0" />
+  <!-- Ties this DLL to the identity package (installer\ShellMenu\AppxManifest.xml). Values must match it exactly. -->
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1" publisher="CN=AirBridge LAN (self-signed)" packageName="AirBridgeLAN.ShellMenu" applicationId="AirBridge" />
+</assembly>

@@ -90,6 +90,7 @@ public sealed class ActivationResult
     public string Mac { get; init; } = "";
     public string LinkText { get; init; } = "";
     public long LinkSpeedBps { get; init; }
+    public LinkKind Kind { get; init; }
     public bool UsedStaticAddress { get; init; }
     public bool ChangedCategory { get; init; }
     public List<string> Warnings { get; init; } = new();

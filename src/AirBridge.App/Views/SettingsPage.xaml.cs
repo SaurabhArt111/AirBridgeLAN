@@ -9,7 +9,11 @@ public sealed partial class SettingsPage : Page
 {
     public SettingsViewModel ViewModel => AppServices.SettingsVm;
 
-    public SettingsPage() => InitializeComponent();
+    public SettingsPage()
+    {
+        InitializeComponent();
+        Loaded += async (_, _) => await ViewModel.LoadIntegrationAsync();
+    }
 
     private void BrowseFolder_Click(object sender, RoutedEventArgs e)
     {

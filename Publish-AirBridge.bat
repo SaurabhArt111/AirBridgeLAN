@@ -43,7 +43,7 @@ set "MSBUILD=%VSPATH%\MSBuild\Current\Bin\MSBuild.exe"
 if not exist "%MSBUILD%" goto no_vs
 
 rem ---- 1. publish
-echo [1/4] Publishing the app (Release, %PLAT%, self-contained) ...
+echo [1/5] Publishing the app (Release, %PLAT%, self-contained) ...
 if exist "%PUB%" rmdir /s /q "%PUB%"
 "%MSBUILD%" "%PROJ%" /restore /nologo /v:minimal /t:Publish /p:Configuration=Release /p:Platform=%PLAT% /p:RuntimeIdentifier=%RID% /p:SelfContained=true "/p:PublishDir=%PUB%"
 if errorlevel 1 goto publish_failed
@@ -53,14 +53,28 @@ set "FILES=?"
 for /f %%c in ('dir /s /b /a-d "%PUB%" ^| find /c /v ""') do set "FILES=%%c"
 echo       Done. The publish folder has %FILES% files - that is normal for a self-contained WinUI app.
 
-rem ---- 2. zip
-echo [2/4] Making the zip ...
+rem ---- 2. right-click menu: native DLL + identity package (optional: the app works without it)
+echo [2/5] Building the right-click menu ...
+copy /y "%~dp0installer\AirBridge-Integration.ps1" "%PUB%\" >nul
+"%MSBUILD%" "%~dp0src\AirBridge.ShellExt\AirBridge.ShellExt.vcxproj" /nologo /v:minimal /p:Configuration=Release /p:Platform=%PLAT% "/p:OutDir=%DIST%\shellext-%PLAT%\\" "/p:IntDir=%DIST%\shellext-%PLAT%\obj\\"
+if errorlevel 1 goto menu_failed
+copy /y "%DIST%\shellext-%PLAT%\AirBridge.ShellExt.dll" "%PUB%\" >nul
+if errorlevel 1 goto menu_failed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Build-ShellMenu.ps1" -PublishDir "%PUB%" -Arch %PLAT%
+if errorlevel 1 echo       The entry will only appear under "Show more options" on Windows 11.
+goto menu_done
+:menu_failed
+echo       [WARNING] The menu DLL did not build, so "Send with AirBridge" will be missing. Everything else is fine.
+:menu_done
+
+rem ---- 3. zip
+echo [3/5] Making the zip ...
 if exist "%ZIP%" del /q "%ZIP%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%PUB%\*' -DestinationPath '%ZIP%' -Force"
 if errorlevel 1 echo       (zip failed - the installer below is still fine)
 
-rem ---- 3. Inno Setup (one-file installer)
-echo [3/4] Looking for Inno Setup ...
+rem ---- 4. Inno Setup (one-file installer)
+echo [4/5] Looking for Inno Setup ...
 call :find_iscc
 if defined ISCC goto have_iscc
 where winget >nul 2>&1
@@ -71,7 +85,7 @@ call :find_iscc
 if not defined ISCC goto no_inno
 
 :have_iscc
-echo [4/4] Building the single-file installer ...
+echo [5/5] Building the single-file installer ...
 "%ISCC%" /Q "/DSourceDir=%PUB%" "/DOutDir=%DIST%" "/DArch=%PLAT%" "/DArchAllowed=%ARCHALLOWED%" "%~dp0installer\AirBridge.iss"
 if errorlevel 1 goto inno_failed
 

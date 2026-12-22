@@ -74,6 +74,7 @@ public sealed class AdapterCandidate
     public string Mac { get; init; } = "";
     public long SpeedBps { get; init; }
     public string LinkText { get; init; } = "";
+    public LinkKind Kind { get; init; }
     public bool IsWireless { get; init; }
     public bool LooksVirtual { get; init; }
     public bool HasGateway { get; init; }

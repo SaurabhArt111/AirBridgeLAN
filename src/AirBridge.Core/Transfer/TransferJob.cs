@@ -20,6 +20,8 @@ public sealed class FileProgress
     public DateTime? CompletedUtc { get; set; }
     /// <summary>True when nothing had to be sent because the receiver already held every chunk.</summary>
     public bool FullyResumed { get; set; }
+    /// <summary>Why the file is not verified (wrong hash, or the exact I/O error on the receiving PC).</summary>
+    public string? Error { get; set; }
     internal string? FullPath { get; set; }          // sender side only
     internal long MTimeTicks { get; set; }
 }
@@ -59,6 +61,12 @@ public sealed class TransferJob
 
     public DateTime StartedUtc { get; private set; } = DateTime.UtcNow;
     public DateTime? EndedUtc { get; private set; }
+    /// <summary>When data really started to flow (after the other person clicked Accept).</summary>
+    public DateTime? TransferStartedUtc { get; private set; }
+    private DateTime? _pausedAtUtc;
+    private TimeSpan _pausedTotal;
+    /// <summary>Connection the data uses, e.g. "1 Gbps Ethernet".</summary>
+    public string LinkText { get; internal set; } = "";
     public double SpeedBytesPerSec => _speed;
     public long ResumedBytes { get; internal set; }
 
@@ -70,10 +78,28 @@ public sealed class TransferJob
     public bool IsFinished => Status is TransferStatus.Completed or TransferStatus.Failed or TransferStatus.Cancelled or TransferStatus.Declined;
     public bool IsActive => !IsFinished && Status != TransferStatus.Interrupted;
     public bool CanPause => Status == TransferStatus.Transferring;
-    public bool CanResume => Status is TransferStatus.Paused or TransferStatus.Interrupted;
+    public bool CanResume => Status is TransferStatus.Paused or TransferStatus.Interrupted
+                             || (Status == TransferStatus.Failed && Direction == TransferDirection.Send);   // = "try again"
     public bool CanCancel => !IsFinished;
 
-    public TimeSpan Elapsed => (EndedUtc ?? DateTime.UtcNow) - StartedUtc;
+    /// <summary>Time spent moving data: excludes waiting for "Accept" and time spent paused.</summary>
+    public TimeSpan Elapsed
+    {
+        get
+        {
+            var end = EndedUtc ?? DateTime.UtcNow;
+            var paused = _pausedTotal + (_pausedAtUtc is { } p && end > p ? end - p : TimeSpan.Zero);
+            var t = end - (TransferStartedUtc ?? StartedUtc) - paused;
+            return t > TimeSpan.Zero ? t : TimeSpan.Zero;
+        }
+    }
+
+    internal string FailureText()
+    {
+        var bad = Files.Where(f => f.Status != FileStatus.Verified).ToList();
+        string names = string.Join(", ", bad.Take(3).Select(f => f.Path + (f.Error != null ? $" ({f.Error})" : "")));
+        return $"{bad.Count} file(s) could not be verified: {names}{(bad.Count > 3 ? ", …" : "")}";
+    }
     public TimeSpan? Eta
     {
         get
@@ -105,6 +131,10 @@ public sealed class TransferJob
 
     internal void SetStatus(TransferStatus s, string? error = null)
     {
+        var now = DateTime.UtcNow;
+        if (s == TransferStatus.Paused) _pausedAtUtc ??= now;
+        else if (_pausedAtUtc is { } p) { _pausedTotal += now - p; _pausedAtUtc = null; }
+        if (s == TransferStatus.Transferring) TransferStartedUtc ??= now;
         Status = s;
         Error = error;
         if (s == TransferStatus.Transferring) { StartSampler(); }
@@ -156,6 +186,7 @@ public sealed class TransferJob
     internal void ResetForRetry()
     {
         StartedUtc = DateTime.UtcNow; EndedUtc = null; Error = null; _speed = 0;
+        TransferStartedUtc = null; _pausedAtUtc = null; _pausedTotal = TimeSpan.Zero;
         lock (_lock) _historyCount = 0;
     }
 }

@@ -8,18 +8,38 @@ Offline, encrypted, very fast file transfer between two Windows PCs over a direc
 * **Audit log**: encrypted SQLite (SQLCipher) of every system change (before/after), every peer (hostname, IP, MAC) and every transfer. Searchable, exportable to CSV/JSON.
 * **UI**: WinUI 3 / Fluent, Mica backdrop, System / Light / Dark theme that follows Windows live.
 
-> ## Verification status: read this first
-> This was written on a Linux machine with no Windows available. What was and was not verified:
+## New in 1.1
+
+* **Fixed: files reported as "MISMATCH" although they arrived intact.** The verifier could collide with the 2-second resume-state save and hit a sharing violation; every such error was logged as a hash mismatch. The two can no longer overlap, short locks (antivirus, indexer) are waited out, and the log now says what really went wrong.
+* **A file that fails verification is sent again automatically**, up to twice, in the same transfer and without a new Accept prompt. A failed send can also be repeated with Resume.
+* **Logged speed is the real speed.** It used to include the time the other person took to click Accept.
+* **Tray icon + quick panel** in the style of Windows Quick Settings: Transfer Mode, send files / folder, received files, nearby PCs, progress.
+* **"Send with AirBridge"** in the File Explorer right-click menu (Windows 11 menu, "Show more options", and Windows 10). Optional in Setup and in Settings > Quick sending.
+* **Received Files** page: browse, search, sort, open, show in Explorer, send on, move to the Recycle Bin. Files are opened with your normal rights, never as administrator.
+* **USB4 / Thunderbolt** and USB Ethernet links are recognised and named; streams are tuned to the link speed; the app shows the MB/s a link can really deliver.
+* Discovery announces only the adapter that is in use, so the other PC never tries an address whose firewall is closed.
+* 1.1 and 1.0 can send to each other. Automatic re-sending needs 1.1 on both PCs.
+
+### Which cable?
+
+| Connection between two PCs | Works? | Speed |
+|---|---|---|
+| USB4 / Thunderbolt 3, 4, 5 port on both PCs + USB4 or Thunderbolt cable | Yes, Windows creates a network adapter for it | Windows reports 20 Gbps; SSDs are usually the limit |
+| Ethernet (built-in or USB adapter), Cat 5e / Cat 6 | Yes | 1 Gbps = about 118 MB/s, 2.5 Gbps = about 294 MB/s, 10 Gbps = about 1.2 GB/s |
+| Ordinary USB-C to USB-C (USB 3.x ports) | No: two PCs are both USB hosts, so no network link appears | - |
+| USB-A to USB-A / USB-A to USB-C, plain cable | No, and plain A-to-A cables between two PCs can damage a port | - |
+| Wi-Fi / LAN without internet | Yes | Depends on the router; every byte is sent twice over the air |
+
+> ## Verification status of 1.1: read this first
 >
 > | Area | Status |
 > |---|---|
-> | `AirBridge.Core` transfer engine, protocol, TLS, pairing, resume, pause, cancel, hostile-path rejection | **Compiled and tested** end-to-end on loopback (330 MB / 44-file tree, independent `sha256sum` comparison) |
-> | WMI/CIM adapter changes, Windows Firewall COM, network category, DPAPI, SQLCipher, watchdog process | **Written, not run.** Needs a real Windows machine. |
-> | WinUI 3 XAML / ViewModels / drag-and-drop | **Written, not compiled.** XAML is well-formed and every `x:Bind` path was cross-checked against the ViewModels, but expect a few compile or layout fixes on first build. |
-> | NuGet package versions | Pinned from memory; confirm they restore (see below). |
-> | ~110 MB/s on Gigabit | Not measured. Loopback ran 113-258 MB/s with TLS, which shows the engine is not the bottleneck; the real figure depends on your NICs, cable and disks. |
->
-> Do the **two-PC test checklist** below before trusting it with anything important. The network-changing code is the riskiest part, so test the revert on a PC you can reach physically.
+> | Transfer engine (Core) | **Compiled and tested** on Linux: identical-tree check, corruption + automatic re-send, interrupt/resume, pause, cancel, 1.0 <-> 1.1 in both directions. The false MISMATCH was reproduced with the 1.0 code (11 of 14 runs) and did not occur with 1.1 (0 of 560 files). |
+> | `AirBridge.ShellExt.dll` | **Compiled (MinGW) and run under Wine**: several items, Unicode names, app running / not running. Not yet built with MSVC or loaded by a real Explorer. |
+> | `AirBridge.iss` | **Compiled** with Inno Setup 6.4.1. |
+> | PowerShell scripts | Parsed; the logic of `AirBridge-Integration.ps1` was run against fake Windows cmdlets. Package registration itself needs Windows. |
+> | WinUI pages, tray icon, quick panel | C# and all `x:Bind` paths type-checked, WinUI members compared with the published API. **Not built or seen on Windows yet.** |
+> | USB4 / Thunderbolt | Adapter naming tested; no such hardware was available. |
 
 ---
 
@@ -41,14 +61,15 @@ AirBridgeLAN/
    │  ├─ Discovery/       PeerDiscoveryService (UDP broadcast + multicast)
    │  ├─ Transfer/        FileTransferService, SendSession, ReceiveSession, Protocol, TransferJob
    │  └─ TransferModeController.cs   orchestrates activate/revert, watchdog, idle timer
+   ├─ AirBridge.ShellExt/               C++ DLL for the right-click menu (built by Publish-AirBridge.bat)
    └─ AirBridge.App/                   WinUI 3, unpackaged, self-contained
       ├─ app.manifest                  requireAdministrator, PerMonitorV2
       ├─ Program.cs                    custom Main: UI mode, or `--watchdog <pid>` headless revert helper
       ├─ App.xaml(.cs), MainWindow.xaml(.cs)
-      ├─ Services/    AppServices (composition root), ThemeService, UI helpers
+      ├─ Services/    AppServices (composition root), ThemeService, TrayIcon, QuickFlyout, ShellActions, WindowsIntegration
       ├─ ViewModels/  Shell, TransferHub, ActiveTransfers, AuditLog, Settings   (CommunityToolkit.Mvvm)
-      ├─ Controls/    StatusPill, RadarView, ThroughputGraph
-      └─ Views/       TransferHubPage, ActiveTransfersPage, AuditLogPage, SettingsPage
+      ├─ Controls/    QuickPanel, StatusPill, RadarView, ThroughputGraph
+      └─ Views/       TransferHubPage, ActiveTransfersPage, ReceivedFilesPage, AuditLogPage, SettingsPage
 ```
 
 ## How the pieces fit
@@ -93,6 +114,12 @@ Run from Visual Studio: it must be started **as Administrator** (the app's manif
 ### One-file installer for the second PC
 
 Double-click **`Publish-AirBridge.bat`** (add `arm64` for ARM PCs). It publishes the app, then writes `dist\AirBridgeLAN-Setup-x64.exe` (a single installer, built with Inno Setup, installed through winget if missing) and `dist\AirBridgeLAN-x64.zip`. Copy the Setup file to the other PC and run it: nothing else has to be installed there. The raw publish folder has 100+ files because a self-contained WinUI app ships the .NET runtime and the Windows App SDK next to the exe; that is normal and is why the installer exists.
+
+### The right-click menu, and what it changes on a PC
+
+Setup's task "Add Send with AirBridge" runs `AirBridge-Integration.ps1 -Action InstallMenu` (also: `RemoveMenu`, `EnableAutoStart`, `DisableAutoStart`, `Status`). It registers `AirBridge.ShellExt.dll` under `HKLM\Software\Classes`. Windows 11 shows third-party entries in its new menu only for apps with a package identity, so the script also registers a tiny identity package (`ShellMenu\AirBridge.ShellMenu.msix`) and adds its **self-signed certificate to Local Computer > Trusted People**. `Publish-AirBridge.bat` creates that certificate once on the build PC; the private key is non-exportable and stays there. Uninstalling removes all of it. With a real code-signing certificate you can sign the package with that instead (change `Publisher` in `AppxManifest.xml`, `ShellExt.manifest` and `Build-ShellMenu.ps1`).
+
+The menu only pre-selects files: it writes their paths to `%LOCALAPPDATA%\AirBridge\inbox`, and you still click the receiving PC. If AirBridge is already running, there is no UAC prompt.
 
 ### Publish a self-contained folder by hand (no installer, no runtime needed)
 

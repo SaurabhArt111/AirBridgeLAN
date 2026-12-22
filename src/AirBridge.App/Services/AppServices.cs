@@ -21,6 +21,7 @@ public static class AppServices
     public static TransferHubViewModel Hub { get; private set; } = null!;
     public static ActiveTransfersViewModel Transfers { get; private set; } = null!;
     public static AuditLogViewModel AuditLog { get; private set; } = null!;
+    public static ReceivedFilesViewModel Received { get; private set; } = null!;
     public static SettingsViewModel SettingsVm { get; private set; } = null!;
 
     public static void Initialize(DispatcherQueue dispatcher)
@@ -45,6 +46,7 @@ public static class AppServices
         Hub = new TransferHubViewModel(Shell, Discovery, Transfer, Ui);
         Transfers = new ActiveTransfersViewModel(Transfer, Ui);
         AuditLog = new AuditLogViewModel(Audit, Shell, Ui);
+        Received = new ReceivedFilesViewModel(Settings, Ui);
         SettingsVm = new SettingsViewModel(Settings, Theme, Shell);
 
         Audit.Log(AuditCategory.App, "AppStarted", $"AirBridge LAN started on {Self.Name} ({Self.Os}).");

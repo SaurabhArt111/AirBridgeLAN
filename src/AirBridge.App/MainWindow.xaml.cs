@@ -56,6 +56,8 @@ public sealed partial class MainWindow : Window
     private bool _activatedOnce;
     private void OnFirstActivated(object sender, WindowActivatedEventArgs e)
     {
+        if (e.WindowActivationState == WindowActivationState.Deactivated) return;      // also raised when the window is being hidden
+        IsShown = true;
         if (_activatedOnce) return;
         _activatedOnce = true;
         UipiDragDropFix.Enable(Win32.Hwnd(this));
@@ -72,6 +74,7 @@ public sealed partial class MainWindow : Window
             : (args.SelectedItemContainer?.Tag as string) switch
             {
                 "transfers" => typeof(ActiveTransfersPage),
+                "received" => typeof(ReceivedFilesPage),
                 "audit" => typeof(AuditLogPage),
                 _ => typeof(TransferHubPage),
             };
@@ -85,6 +88,47 @@ public sealed partial class MainWindow : Window
         if (item != null) Nav.SelectedItem = item;
     }
 
+    // ------------------------------------------------------------------------------------ hidden in the notification area
+
+    /// <summary>On screen (possibly minimized), as opposed to hidden with only the tray icon left.</summary>
+    public bool IsShown { get; private set; }
+
+    public void ShowFromTray(string? page = null)
+    {
+        if (page != null) NavigateTo(page);
+        IsShown = true;
+        Win32.GetAppWindow(this).Show();
+        Activate();
+        Win32.BringToFront(this);
+    }
+
+    private void HideToTray()
+    {
+        IsShown = false;
+        Win32.GetAppWindow(this).Hide();
+    }
+
+    /// <summary>Dialogs need a window that has been shown at least once.</summary>
+    private async Task EnsureLoadedAsync()
+    {
+        if (RootGrid.IsLoaded) return;
+        var loaded = new TaskCompletionSource();
+        RoutedEventHandler onLoaded = (_, _) => loaded.TrySetResult();
+        RootGrid.Loaded += onLoaded;
+        if (RootGrid.IsLoaded) loaded.TrySetResult();
+        await loaded.Task;
+        RootGrid.Loaded -= onLoaded;
+    }
+
+    /// <summary>Really ends the app, whatever the X is set to do.</summary>
+    public void Quit()
+    {
+        if (_closeStarted) return;
+        _closeStarted = true;
+        ShowFromTray();                             // shows "Restoring your network settings..."
+        _ = CloseGracefullyAsync();
+    }
+
     // ------------------------------------------------------------------------------------ closing: revert first
 
     private void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -92,6 +136,7 @@ public sealed partial class MainWindow : Window
         if (_closeAllowed) return;                 // second pass, after the revert finished
         args.Cancel = true;
         if (_closeStarted) return;
+        if (Program.StartedInTray || AppServices.Settings.Current.CloseToTray) { HideToTray(); return; }
         _closeStarted = true;
         _ = CloseGracefullyAsync();
     }
@@ -102,7 +147,10 @@ public sealed partial class MainWindow : Window
         // Stops discovery + listener, removes firewall rules, restores IP/DNS/profile, flushes the audit log.
         await Task.Run(() => AppServices.Controller.ShutdownAsync());
         _closeAllowed = true;
+        App.Tray?.Dispose();
+        App.Flyout?.Dispose();
         Close();
+        Application.Current.Exit();
     }
 
     // ------------------------------------------------------------------------------------ pairing / accept prompt
@@ -114,7 +162,9 @@ public sealed partial class MainWindow : Window
             await _dialogGate.WaitAsync();              // ContentDialog: only one may be open at a time
             try
             {
-                Win32.BringToFront(this);
+                bool wasHidden = !IsShown;
+                ShowFromTray();
+                await EnsureLoadedAsync();
 
                 var remember = new CheckBox { Content = "Remember this device (don't ask me again)", Margin = new Thickness(0, 12, 0, 0) };
                 var dialog = new ContentDialog
@@ -134,6 +184,7 @@ public sealed partial class MainWindow : Window
                 try
                 {
                     var result = await dialog.ShowAsync();
+                    if (wasHidden) { HideToTray(); if (result == ContentDialogResult.Primary) App.Flyout?.Show(); }   // progress in the small panel
                     return new ApprovalResult(result == ContentDialogResult.Primary, remember.IsChecked == true);
                 }
                 finally { r.Job.Updated -= OnJob; }

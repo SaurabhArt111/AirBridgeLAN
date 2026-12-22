@@ -12,7 +12,8 @@ namespace AirBridge.Core.Transfer;
 ///    S→R hello{nonce,deviceId,name,os}        R→S hello_ack{nonce,deviceId,name,os}
 ///    S→R request{files[],total,chunkSize,streams}
 ///    R→S accept{sessionId,token,streams,chunkSize,resume[]}  |  decline{reason}
-///    S→R filehash{fileId,sha256}              R→S fileresult{fileId,ok,sha256}
+///    S→R filehash{fileId,sha256}              R→S fileresult{fileId,ok,sha256 | reason,error,retry}
+///        retry=true (only when request.canRetry was set): the receiver wants that one file again, in the same session.
 ///    either: pause / resume / cancel / error{error}           R→S done{ok}
 ///
 ///  DATA connections (N of them, opened by the sender after "accept"):
@@ -89,6 +90,11 @@ public sealed class Msg
     public int FileId { get; set; }
     public string? Sha256 { get; set; }
     public string? Error { get; set; }
+
+    /// <summary>request: this sender understands <see cref="Retry"/>. Older versions ignore both fields.</summary>
+    public bool CanRetry { get; set; }
+    /// <summary>fileresult with Ok = false: not final - send this file again.</summary>
+    public bool Retry { get; set; }
 }
 
 internal sealed class ControlChannel

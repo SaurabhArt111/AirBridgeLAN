@@ -102,24 +102,36 @@
                             </Grid.ColumnDefinitions>
                             <Border CornerRadius="8" Padding="12,10" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                                     BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE839;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="Private cable or LAN only" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="Private cable or LAN only" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </Grid>
                             </Border>
                             <Border Grid.Column="1" CornerRadius="8" Padding="12,10" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                                     BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE72E;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="Encrypted and SHA-256 checked" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="Encrypted and SHA-256 checked" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </Grid>
                             </Border>
                             <Border Grid.Column="2" CornerRadius="8" Padding="12,10" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                                     BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE777;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                    <TextBlock Text="Windows settings restored after" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="Windows settings restored after" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </Grid>
                             </Border>
                         </Grid>
                         <TextBlock Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520"
@@ -140,8 +152,11 @@
                             </TextBlock>
                         </StackPanel>
 
+                        <TextBlock Text="{x:Bind ViewModel.Shell.SpeedHint, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center"
+                                   TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Visibility="{x:Bind svc:Fn.VisText(ViewModel.Shell.SpeedHint), Mode=OneWay}" />
+
                         <TextBlock HorizontalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap"
-                                   Text="Looking for nearby PCs… Start Transfer Mode on the other PC too."
+                                   Text="Looking for nearby PCs… Start Transfer Mode on the other PC too, on the same cable or network."
                                    Visibility="{x:Bind svc:Fn.Vis(ViewModel.IsSearching), Mode=OneWay}" />
 
                         <GridView ItemsSource="{x:Bind ViewModel.Peers}" ItemTemplate="{StaticResource PeerTemplate}"
@@ -180,6 +195,31 @@
                     </StackPanel>
                 </Grid>
             </Border>
+
+            <Expander Header="Which cable should I use?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="USB4 or Thunderbolt 3 / 4 / 5 port on both PCs, USB4 or Thunderbolt cable" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Works. Windows shows it as a network adapter; pick it above. Up to 20 Gbps link, by far the fastest." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Ethernet port or USB Ethernet adapter on both PCs, Cat 5e / Cat 6 cable" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Works. 1 Gbps gives about 118 MB/s, 2.5 Gbps about 294 MB/s. Both ends must support the higher speed." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Ordinary USB-C to USB-C between two PCs (USB 3.x ports)" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Does not work: neither PC can act as the network device. Use one of the two options above." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="USB-A to USB-A, or USB-A to USB-C, plain cable" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Does not work, and a plain A-to-A cable between two PCs can damage a port. Do not use one." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Wi-Fi, no internet needed" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Works on any shared network. Much slower than a cable, because the router has to repeat every byte." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Expander>
 
             <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.Message), Mode=OneWay}" IsClosable="False" Severity="Informational"
                      Message="{x:Bind ViewModel.Message, Mode=OneWay}" />

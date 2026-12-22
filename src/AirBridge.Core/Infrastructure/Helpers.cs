@@ -84,6 +84,8 @@ public static class IPv4Util
     public static string Cidr(IPAddress ip, IPAddress mask) => $"{Network(ip, mask)}/{PrefixLength(mask)}";
 }
 
+public enum LinkKind { Ethernet, UsbEthernet, Usb4, WiFi }
+
 public static class LinkInfo
 {
     public static bool IsLikelyVirtual(NetworkInterface nic)
@@ -106,14 +108,52 @@ public static class LinkInfo
         return $"{bps / 1_000_000.0:0} Mbps";
     }
 
-    /// <summary>e.g. "1 Gbps Ethernet" or "Wi-Fi 866 Mbps".</summary>
-    public static string Describe(NetworkInterface nic)
+    /// <summary>e.g. "1 Gbps Ethernet", "20 Gbps USB4 / Thunderbolt" or "Wi-Fi 866 Mbps".</summary>
+    public static string Describe(NetworkInterface nic) => Describe(KindOf(nic), nic.Speed);
+
+    public static string Describe(LinkKind kind, long bps)
     {
-        string speed = FormatSpeed(nic.Speed);
-        return nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211
-            ? (speed.Length > 0 ? $"Wi-Fi {speed}" : "Wi-Fi")
-            : (speed.Length > 0 ? $"{speed} Ethernet" : "Ethernet");
+        string speed = FormatSpeed(bps);
+        if (kind == LinkKind.WiFi) return speed.Length > 0 ? $"Wi-Fi {speed}" : "Wi-Fi";
+        string name = kind switch { LinkKind.Usb4 => "USB4 / Thunderbolt", LinkKind.UsbEthernet => "USB Ethernet", _ => "Ethernet" };
+        return speed.Length > 0 ? $"{speed} {name}" : name;
     }
+
+    public static LinkKind KindOf(NetworkInterface nic) =>
+        KindOf(nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211, nic.Description + " " + nic.Name);
+
+    /// <summary>
+    /// A USB4 / Thunderbolt cable between two PCs shows up in Windows as an ordinary network adapter
+    /// ("USB4(TM) P2P Network Adapter", "Thunderbolt(TM) Networking"), so everything else in AirBridge works unchanged.
+    /// </summary>
+    public static LinkKind KindOf(bool wireless, string description)
+    {
+        if (wireless) return LinkKind.WiFi;
+        string d = description.ToLowerInvariant();
+        if (d.Contains("usb4") || d.Contains("thunderbolt")) return LinkKind.Usb4;
+        return d.Contains("usb") ? LinkKind.UsbEthernet : LinkKind.Ethernet;
+    }
+
+    /// <summary>Best payload rate a wired link can deliver, in MB/s (Ethernet + IP + TCP + TLS overhead is about 6 %).</summary>
+    public static double MaxMBps(long bps) => bps / 8.0 * 0.94 / 1_000_000;
+
+    /// <summary>One sentence that turns the "Gbps" on the box into the "MB/s" people see while copying.</summary>
+    public static string SpeedHint(LinkKind kind, long bps)
+    {
+        if (bps <= 0) return "";
+        double max = MaxMBps(bps);
+        string rate = max >= 1000 ? $"{max / 1000:0.0} GB/s" : $"{max:0} MB/s";
+        return kind switch
+        {
+            LinkKind.WiFi => "Wi-Fi delivers far less than its link rate, and through a router every byte is sent twice. A cable is faster.",
+            LinkKind.Usb4 => "USB4 / Thunderbolt link: your SSDs are likely to be the limit, not the cable.",
+            _ when bps < 1_000_000_000 => $"This link only negotiated {FormatSpeed(bps)} (about {rate}). Try another cable (Cat 5e or better) or port.",
+            _ => $"{FormatSpeed(bps)} is at most about {rate} of files.",
+        };
+    }
+
+    /// <summary>Parallel TCP/TLS streams that suit a link speed.</summary>
+    public static int StreamsFor(long bps) => bps switch { > 6_000_000_000 => 8, > 1_500_000_000 => 6, _ => 4 };
 
     public static string FormatMac(PhysicalAddress? mac)
     {

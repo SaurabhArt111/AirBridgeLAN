@@ -156,8 +156,8 @@ echo  ================================================
 echo    %BUILD_STATE%
 echo  ================================================
 echo   In Visual Studio:
-echo     1. Platform box (top toolbar)  ->  %PLAT%
-echo     2. Startup project             ->  AirBridge.App  (right-click it, Set as Startup Project)
+echo     1. Platform box (top toolbar)  -^>  %PLAT%
+echo     2. Startup project             -^>  AirBridge.App  (right-click it, Set as Startup Project)
 echo     3. Press F5 to run. Visual Studio is already elevated, which the app needs.
 echo     4. To publish: right-click AirBridge.App, then Publish.
 echo  ================================================

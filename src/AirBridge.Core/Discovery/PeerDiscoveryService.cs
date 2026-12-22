@@ -45,6 +45,7 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
     private Task? _rxTask, _txTask;
     private int _discoveryPort, _transferPort;
     private string _fingerprint = "";
+    private string? _adapterId;
 
     public event Action? PeersChanged;
     public bool IsRunning => _cts is { IsCancellationRequested: false };
@@ -68,9 +69,12 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
         }
     }
 
-    public void Start(int discoveryPort, int transferPort, string certificateFingerprint)
+    /// <param name="adapterId">Announce only on this adapter (null = all). The firewall is open for this adapter's subnet only, so
+    /// announcing another address (say Wi-Fi while the cable is active) would make the other PC connect to a closed door.</param>
+    public void Start(int discoveryPort, int transferPort, string certificateFingerprint, string? adapterId = null)
     {
         if (IsRunning) return;
+        _adapterId = adapterId;
         _discoveryPort = discoveryPort; _transferPort = transferPort; _fingerprint = certificateFingerprint;
         _cts = new CancellationTokenSource();
 
@@ -141,6 +145,7 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
     private void SendToAllLocked(string type)
     {
         var current = LocalAddresses().ToList();
+        if (_adapterId != null && current.Any(c => c.nic.Id == _adapterId)) current.RemoveAll(c => c.nic.Id != _adapterId);
 
         // Join the multicast group on every interface (and forget interfaces that vanished).
         foreach (var (_, addr) in current)
