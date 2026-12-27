@@ -25,6 +25,20 @@ public static class ReceivedFolder
     private static readonly EnumerationOptions Deep = new()
     { IgnoreInaccessible = true, RecurseSubdirectories = true, AttributesToSkip = FileAttributes.System | FileAttributes.Hidden | FileAttributes.ReparsePoint };
 
+    /// <summary>"holiday.jpg" becomes "Pictures/holiday.jpg". Files inside a sent folder stay where they are.</summary>
+    public static string Sorted(string relative) => relative.Contains('/') ? relative : FolderFor(relative) + "/" + relative;
+
+    public static string FolderFor(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".jpg" or ".jpeg" or ".png" or ".heic" or ".heif" or ".gif" or ".webp" or ".avif" or ".bmp" or ".tif" or ".tiff" or ".dng" or ".raw" or ".svg" => "Pictures",
+        ".mov" or ".mp4" or ".m4v" or ".mkv" or ".avi" or ".webm" or ".3gp" => "Videos",
+        ".mp3" or ".wav" or ".flac" or ".m4a" or ".aac" or ".ogg" or ".opus" or ".wma" => "Music",
+        ".pdf" or ".txt" or ".md" or ".rtf" or ".csv" or ".doc" or ".docx" or ".xls" or ".xlsx" or ".ppt" or ".pptx" or ".odt" or ".ods" or ".odp" or ".epub" or ".pages" or ".numbers" or ".key" => "Documents",
+        ".zip" or ".7z" or ".rar" or ".gz" or ".tar" or ".xz" or ".iso" => "Archives",
+        ".exe" or ".msi" or ".msix" or ".appx" or ".apk" or ".dmg" => "Programs",
+        _ => "Other",
+    };
+
     public static bool IsInside(string root, string path)
     {
         string r = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), p = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));

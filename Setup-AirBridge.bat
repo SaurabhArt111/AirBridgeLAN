@@ -22,7 +22,7 @@ if not exist "%~dp0AirBridgeLAN.sln" (
 )
 
 rem ---------------------------------------------------------------
-rem  1. Administrator rights (needed to install tools; the app also needs them)
+rem  1. Administrator rights (needed to install tools; the app itself runs without them)
 rem ---------------------------------------------------------------
 net session >nul 2>&1
 if errorlevel 1 goto elevate
@@ -30,7 +30,7 @@ goto admin_ok
 
 :elevate
 echo [1/6] Asking for administrator rights...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs -Wait"
 exit /b
 
 :admin_ok
@@ -51,21 +51,24 @@ where winget >nul 2>&1
 if not errorlevel 1 set "HAVE_WINGET=1"
 
 rem ---------------------------------------------------------------
-rem  3. .NET 8 SDK (global.json pins the build to SDK 8, even if newer SDKs are installed)
+rem  3. .NET 10 SDK (long-term support until November 2028; global.json pins the build to it)
 rem ---------------------------------------------------------------
 set "PATH=%ProgramFiles%\dotnet;%PATH%"
 call :has_dotnet
 if defined DOTNET_OK goto dotnet_ready
 
 if not defined HAVE_WINGET goto no_winget
-echo [3/6] Installing .NET 8 SDK with winget ...
-winget install --id Microsoft.DotNet.SDK.8 -e --silent --accept-package-agreements --accept-source-agreements
+echo [3/6] Installing .NET 10 SDK with winget ...
+winget install --id Microsoft.DotNet.SDK.10 -e --silent --accept-package-agreements --accept-source-agreements
 set "PATH=%ProgramFiles%\dotnet;%PATH%"
 call :has_dotnet
 if not defined DOTNET_OK goto fail_dotnet
 
 :dotnet_ready
-echo [3/6] .NET 8 SDK ... OK
+rem The app ships with the .NET runtime of this SDK, so pick up the monthly security update if there is one.
+echo       Checking for .NET security updates ...
+if defined HAVE_WINGET winget upgrade --id Microsoft.DotNet.SDK.10 -e --silent --accept-package-agreements --accept-source-agreements >nul 2>&1
+echo [3/6] .NET 10 SDK ... OK
 goto vs_step
 
 rem ---------------------------------------------------------------
@@ -85,7 +88,7 @@ call :find_vs
 if defined VSPATH goto vs_ready
 
 set "ANYVS="
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "ANYVS=%%i"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "[18.0,)" -property installationPath`) do set "ANYVS=%%i"
 if defined ANYVS goto vs_modify
 goto vs_install
 
@@ -103,9 +106,9 @@ goto vs_verify
 
 :vs_install
 if not defined HAVE_WINGET goto no_winget
-echo [4/6] Visual Studio not found. Installing Visual Studio 2022 Community with winget.
+echo [4/6] Visual Studio 2026 not found (.NET 10 needs it; an older Visual Studio can stay installed). Installing Visual Studio 2026 Community with winget.
 echo       This downloads several GB and can take 20-60 minutes.
-winget install --id Microsoft.VisualStudio.2022.Community -e --accept-package-agreements --accept-source-agreements --override "--passive --norestart --wait %ADD%"
+winget install --id Microsoft.VisualStudio.Community -e --accept-package-agreements --accept-source-agreements --override "--passive --norestart --wait %ADD%"
 set "RC=%errorlevel%"
 if "%RC%"=="3010" set "REBOOT=1"
 
@@ -158,7 +161,7 @@ echo  ================================================
 echo   In Visual Studio:
 echo     1. Platform box (top toolbar)  -^>  %PLAT%
 echo     2. Startup project             -^>  AirBridge.App  (right-click it, Set as Startup Project)
-echo     3. Press F5 to run. Visual Studio is already elevated, which the app needs.
+echo     3. Press F5 to run. Windows asks for permission when you start Transfer Mode, not before.
 echo     4. To publish: right-click AirBridge.App, then Publish.
 echo  ================================================
 echo.
@@ -173,14 +176,14 @@ rem ===============================================================
 set "DOTNET_OK="
 where dotnet >nul 2>&1
 if errorlevel 1 goto :eof
-dotnet --list-sdks 2>nul | findstr /b /r /c:"8\." >nul
+dotnet --list-sdks 2>nul | findstr /b /r /c:"10\." >nul
 if not errorlevel 1 set "DOTNET_OK=1"
 goto :eof
 
 :find_vs
 set "VSPATH="
 if not exist "%VSWHERE%" goto :eof
-for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires %REQ% -property installationPath`) do set "VSPATH=%%i"
+for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "[18.0,)" -requires %REQ% -property installationPath`) do set "VSPATH=%%i"
 goto :eof
 
 :need_vs_closed
@@ -199,8 +202,8 @@ rem ===============================================================
 echo.
 echo [ERROR] "winget" (App Installer) is not available on this PC, so tools cannot be installed automatically.
 echo         Install these by hand, then run this file again:
-echo           - .NET 8 SDK:   https://dotnet.microsoft.com/download/dotnet/8.0
-echo           - Visual Studio 2022 Community: https://visualstudio.microsoft.com/downloads/
+echo           - .NET 10 SDK:  https://dotnet.microsoft.com/download/dotnet/10.0
+echo           - Visual Studio 2026 Community: https://visualstudio.microsoft.com/downloads/
 echo             with the workloads ".NET desktop development" and "Desktop development with C++"
 echo         winget comes from "App Installer" in the Microsoft Store.
 pause
@@ -208,8 +211,8 @@ exit /b 1
 
 :fail_dotnet
 echo.
-echo [ERROR] The .NET 8 SDK could not be installed or found. Install the .NET 8 SDK from
-echo         https://dotnet.microsoft.com/download/dotnet/8.0   and run this file again.
+echo [ERROR] The .NET 10 SDK could not be installed or found. Install the .NET 10 SDK from
+echo         https://dotnet.microsoft.com/download/dotnet/10.0   and run this file again.
 pause
 exit /b 1
 
@@ -219,7 +222,7 @@ echo [ERROR] Visual Studio / the C++ build tools could not be set up (code %RC%)
 echo         Open "Visual Studio Installer" -^> Modify, and tick:
 echo           - ".NET desktop development"
 echo           - "Desktop development with C++"
-if /i "%PLAT%"=="ARM64" echo           - Individual components: "MSVC v143 - C++ ARM64/ARM64EC build tools (Latest)"
+if /i "%PLAT%"=="ARM64" echo           - Individual components: "MSVC - C++ ARM64/ARM64EC build tools (Latest)"
 echo         Install, then run this file again.
 pause
 exit /b 1

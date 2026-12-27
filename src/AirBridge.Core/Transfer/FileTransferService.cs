@@ -7,9 +7,10 @@ using System.Security.Cryptography;
 
 namespace AirBridge.Core.Transfer;
 
-public sealed record PeerEndpoint(IPAddress Address, int Port, string Name, string DeviceId, string? Fingerprint, string? Mac, string? Os)
+public sealed record PeerEndpoint(IPAddress Address, int Port, string Name, string DeviceId, string? Fingerprint, string? Mac, string? Os,
+    PeerKind Kind = PeerKind.AirBridge)
 {
-    public static PeerEndpoint From(Peer p) => new(p.Address, p.Port, p.Name, p.DeviceId, p.Fingerprint, p.Mac, p.Os);
+    public static PeerEndpoint From(Peer p) => new(p.Address, p.Port, p.Name, p.DeviceId, p.Fingerprint, p.Mac, p.Os, p.Kind);
 }
 
 public sealed class IncomingTransferRequest
@@ -20,12 +21,17 @@ public sealed class IncomingTransferRequest
     public required string PeerAddress { get; init; }
     public string? PeerMac { get; init; }
     public required string Fingerprint { get; init; }
-    /// <summary>Six digits, formatted "123 456". Must match the code shown on the sending PC.</summary>
+    /// <summary>Six digits, formatted "123 456". Must match the code shown on the sending PC. Empty for phones.</summary>
     public required string PairingCode { get; init; }
     public int FileCount { get; init; }
     public long TotalBytes { get; init; }
     public IReadOnlyList<string> SampleNames { get; init; } = Array.Empty<string>();
     public bool PeerIsTrusted { get; init; }
+    public PeerKind Kind { get; init; }
+    /// <summary>False when the device cannot prove its identity, so "remember" would be worthless.</summary>
+    public bool CanRemember { get; init; } = true;
+    /// <summary>A phone sent a message instead of files: this is the message.</summary>
+    public string? Text { get; init; }
 }
 
 public sealed record ApprovalResult(bool Accepted, bool RememberDevice = false);
@@ -52,6 +58,13 @@ public sealed class FileTransferService : IAsyncDisposable
 
     /// <summary>Set by the UI. Must return quickly if the user declines; times out after 2 minutes.</summary>
     public Func<IncomingTransferRequest, Task<ApprovalResult>>? ApprovalHandler { get; set; }
+
+    /// <summary>Somebody sent a piece of text (sender's name, text).</summary>
+    public event Action<string, string>? TextReceived;
+    internal void RaiseText(string from, string text) => TextReceived?.Invoke(from, text);
+
+    /// <summary>Handles devices that speak the LocalSend protocol.</summary>
+    internal LocalSendService? Phones { get; set; }
 
     public event Action<TransferJob>? JobAdded;
     public DateTime LastActivityUtc { get; private set; } = DateTime.UtcNow;
@@ -82,15 +95,25 @@ public sealed class FileTransferService : IAsyncDisposable
 
     // ================================================================================ outgoing
 
-    public TransferJob Send(PeerEndpoint peer, IReadOnlyList<string> paths)
+    public TransferJob Send(PeerEndpoint peer, IReadOnlyList<string> paths) => Send(peer, paths, isText: false);
+
+    /// <summary>Sends a piece of text or a link.</summary>
+    public TransferJob SendText(PeerEndpoint peer, string text)
     {
+        if (peer.Kind == PeerKind.LocalSend) return Phones!.SendText(peer, text);
+        return Send(peer, new[] { Outbox.WriteText(text) }, isText: true);
+    }
+
+    private TransferJob Send(PeerEndpoint peer, IReadOnlyList<string> paths, bool isText)
+    {
+        if (peer.Kind == PeerKind.LocalSend) return Phones!.Send(peer, paths);
         var job = new TransferJob
         {
             Direction = TransferDirection.Send, PeerName = peer.Name, PeerAddress = peer.Address.ToString(),
             PeerMac = peer.Mac, PeerDeviceId = peer.DeviceId, PeerFingerprint = peer.Fingerprint,
         };
         Register(job);
-        var session = new SendSession(this, job, peer, paths.ToList());
+        var session = new SendSession(this, job, peer, paths.ToList(), isText);
         _ = Task.Run(session.StartAsync);
         return job;
     }
@@ -250,7 +273,7 @@ public sealed class FileTransferService : IAsyncDisposable
             Summary = $"{(job.Direction == TransferDirection.Send ? "Sent to" : "Received from")} {job.PeerName}: {f.Path}" + (f.Error != null && status != "OK" ? $" - {f.Error}" : ""),
             Direction = job.Direction.ToString(), FileName = f.Path, SizeBytes = f.Size, SpeedMBps = mbps, DurationMs = ms,
             Sha256 = f.Sha256,
-            HashStatus = f.Status switch { FileStatus.Verified => "Verified", FileStatus.HashMismatch => "MISMATCH", _ => "Not verified" },
+            HashStatus = f.Status switch { FileStatus.Verified => "Verified", FileStatus.HashMismatch => "MISMATCH", FileStatus.Done => "No checksum from this device", _ => "Not verified" },
             PeerName = job.PeerName, PeerIp = job.PeerAddress, PeerMac = job.PeerMac, PeerDeviceId = job.PeerDeviceId,
         });
     }

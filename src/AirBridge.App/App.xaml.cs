@@ -10,6 +10,7 @@ public partial class App : Application
     public static MainWindow? MainWindow { get; private set; }
     public static QuickFlyout? Flyout { get; private set; }
     public static TrayIcon? Tray { get; private set; }
+    public static DropWindow? Drop { get; private set; }
 
     private DispatcherQueueTimer? _inbox;
 
@@ -18,11 +19,10 @@ public partial class App : Application
         InitializeComponent();
 
         // Every way a process can end other than a power cut: make sure Windows is put back first.
-        // (A power cut / hard kill is covered by the watchdog process and by start-up recovery.)
+        // (A crash or hard kill is covered by the elevated helper, a power cut by recovery at the next start.)
         UnhandledException += (_, _) => AppServices.EmergencyRevert();
         AppDomain.CurrentDomain.UnhandledException += (_, _) => AppServices.EmergencyRevert();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => AppServices.EmergencyRevert();
-        Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => AppServices.EmergencyRevert();   // log-off / shutdown
         TaskScheduler.UnobservedTaskException += (_, e) => e.SetObserved();
     }
 
@@ -32,11 +32,12 @@ public partial class App : Application
 
         MainWindow = new MainWindow();
         Flyout = new QuickFlyout();
+        Drop = new DropWindow();
         CreateTray();
         if (!Program.StartedInTray) MainWindow.Activate();
 
         // Dirty state from a previous crash / power loss? Restore defaults before the user does anything.
-        await AppServices.Controller.RecoverOnStartupAsync();
+        await AppServices.Controller.RecoverOnStartupAsync(mayAsk: !Program.StartedInTray);
         AppServices.Shell.RefreshAdapters();
 
         ReadShellInbox();
@@ -53,10 +54,14 @@ public partial class App : Application
         var shell = AppServices.Shell;
         Tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AirBridge.ico"));
         Tray.LeftClick += () => Flyout!.Toggle();
+        Tray.HotkeyPressed += () => Flyout!.Toggle();
+        Tray.SessionEnding += AppServices.EmergencyRevert;
+        Tray.SetHotkey(AppServices.Settings.Current.Hotkey);
         Tray.MenuRequested += () => Tray.ShowMenu(new (string, Action)?[]
         {
             ("Open AirBridge LAN", () => MainWindow!.ShowFromTray()),
             ("Received files", () => MainWindow!.ShowFromTray("received")),
+            (Drop!.IsOpen ? "Hide drop window" : "Show drop window", () => Drop!.Toggle()),
             null,
             shell.CanRevert ? ("Stop && Revert to Default", () => shell.StopAndRevertCommand.Execute(null))
                             : ("Start Transfer Mode", () => shell.ActivateCommand.Execute(null)),
@@ -90,6 +95,7 @@ public partial class App : Application
 
     private static void ReadShellInbox()
     {
+        try { if (Program.TakeShowRequest()) MainWindow!.ShowFromTray(); } catch (IOException) { }
         var paths = new List<string>();
         foreach (var inbox in Program.ShellInboxes())
         {
@@ -107,7 +113,7 @@ public partial class App : Application
         }
         if (paths.Count == 0) return;
 
-        // No auto-send: the person always picks the PC for items that came from Explorer.
+        // No auto-send, not even to the favorite: the person always picks the device for items that came from Explorer.
         AppServices.Hub.SetPending(AppServices.Hub.PendingPaths.Concat(paths).Distinct().ToList(), autoSend: false);
         if (!AppServices.Hub.HasPending) return;
         Flyout!.Show();

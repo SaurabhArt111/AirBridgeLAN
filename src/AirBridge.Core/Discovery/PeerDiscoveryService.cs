@@ -55,6 +55,16 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
         _self = self; _audit = audit;
     }
 
+    private readonly HashSet<IPAddress> _probed = new();
+
+    /// <summary>For networks that block broadcasts: announce to this address directly from now on. The other PC answers the same way.</summary>
+    public void Probe(IPAddress address)
+    {
+        if (!IsRunning || address.AddressFamily != AddressFamily.InterNetwork) return;
+        lock (_sendLock) { if (_probed.Count < 16) _probed.Add(address); }
+        try { SendToAll("announce"); } catch (SocketException) { }
+    }
+
     public IReadOnlyList<Peer> Peers
     {
         get
@@ -101,7 +111,7 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
         lock (_sendLock)
         {
             foreach (var s in _senders.Values) try { s.Dispose(); } catch { }
-            _senders.Clear(); _joined.Clear();
+            _senders.Clear(); _joined.Clear(); _probed.Clear();
         }
         _listener = null; _cts = null;
         lock (_lock) _peers.Clear();
@@ -163,6 +173,10 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
             _senders.Remove(gone);
         }
 
+        // Known peers are also addressed directly: some networks and Wi-Fi drivers lose broadcasts.
+        List<IPAddress> direct;
+        lock (_lock) direct = _peers.Values.Select(p => p.Address).Concat(_probed).Distinct().ToList();
+
         foreach (var (nic, addr) in current)
         {
             if (!_senders.TryGetValue(addr.Address, out var sock))
@@ -187,7 +201,7 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
             foreach (var target in new[]
             {
                 IPv4Util.DirectedBroadcast(addr.Address, addr.IPv4Mask), IPAddress.Broadcast, Group
-            }.Distinct())
+            }.Concat(direct.Where(d => IPv4Util.Network(d, addr.IPv4Mask).Equals(IPv4Util.Network(addr.Address, addr.IPv4Mask)))).Distinct())
             {
                 try { sock.SendTo(data, new IPEndPoint(target, _discoveryPort)); }
                 catch (SocketException) { /* network unreachable on this NIC right now */ }

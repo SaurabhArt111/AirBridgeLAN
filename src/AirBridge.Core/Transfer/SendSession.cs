@@ -22,6 +22,7 @@ internal sealed class SendSession
     private readonly TransferJob _job;
     private readonly PeerEndpoint _peer;
     private readonly List<string> _paths;
+    private readonly bool _isText;
 
     private List<FileEntry>? _manifest;
     private CancellationTokenSource _cts = new();
@@ -34,9 +35,9 @@ internal sealed class SendSession
     private Channel<FileProgress> _again = Channel.CreateUnbounded<FileProgress>();
     private readonly List<IDisposable> _disposables = new();
 
-    public SendSession(FileTransferService svc, TransferJob job, PeerEndpoint peer, List<string> paths)
+    public SendSession(FileTransferService svc, TransferJob job, PeerEndpoint peer, List<string> paths, bool isText = false)
     {
-        _svc = svc; _job = job; _peer = peer; _paths = paths;
+        _svc = svc; _job = job; _peer = peer; _paths = paths; _isText = isText;
         _job.PauseHook = PauseAsync;
         _job.ResumeHook = ResumeAsync;
         _job.CancelHook = CancelAsync;
@@ -130,7 +131,7 @@ internal sealed class SendSession
             _job.LinkText = nic == null ? "" : LinkInfo.Describe(nic);
             int streams = _svc.Settings.Current.AutoTuneStreams && nic != null
                 ? LinkInfo.StreamsFor(nic.Speed) : _svc.Settings.Current.ParallelStreams;
-            await ctl.SendAsync(new Msg { T = "request", Files = _manifest, Total = _job.TotalBytes, ChunkSize = chunkSize, Streams = streams, CanRetry = true }, ct).ConfigureAwait(false);
+            await ctl.SendAsync(new Msg { T = "request", Files = _manifest, Total = _job.TotalBytes, ChunkSize = chunkSize, Streams = streams, CanRetry = true, IsText = _isText }, ct).ConfigureAwait(false);
 
             var resp = await ctl.ReceiveAsync(TimeSpan.FromMinutes(3), ct).ConfigureAwait(false);   // a human has to click Accept
             if (resp.T == "decline")
@@ -196,45 +197,9 @@ internal sealed class SendSession
 
     private List<FileEntry> BuildManifest()
     {
-        var entries = new List<FileEntry>();
-        var files = new List<FileProgress>();
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        long total = 0;
-
-        void Add(string full, string rel)
-        {
-            // Two selected files with the same name from different folders must not collide at the receiver.
-            string unique = rel;
-            for (int n = 1; !used.Add(unique); n++)
-                unique = Path.Combine(Path.GetDirectoryName(rel) ?? "", $"{Path.GetFileNameWithoutExtension(rel)} ({n}){Path.GetExtension(rel)}").Replace('\\', '/');
-            var fi = new FileInfo(full);
-            int id = entries.Count;
-            entries.Add(new FileEntry { Id = id, Path = unique, Size = fi.Length, MTimeTicks = fi.LastWriteTimeUtc.Ticks });
-            files.Add(new FileProgress { Id = id, Path = unique, Size = fi.Length, FullPath = full, MTimeTicks = fi.LastWriteTimeUtc.Ticks });
-            total += fi.Length;
-        }
-
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System };
-        foreach (var p in _paths)
-        {
-            if (File.Exists(p)) Add(p, Path.GetFileName(p));
-            else if (Directory.Exists(p))
-            {
-                string root = Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar);
-                string top = Path.GetFileName(root);
-                if (string.IsNullOrEmpty(top)) top = root.Replace(":", "").Replace("\\", "");   // e.g. "D:\" -> "D"
-                foreach (var f in Directory.EnumerateFiles(root, "*", opts))
-                    Add(f, top + "/" + Path.GetRelativePath(root, f).Replace('\\', '/'));
-            }
-            else throw new FileNotFoundException("Not found: " + p);
-            if (entries.Count > Proto.MaxFiles) throw new InvalidOperationException("Too many files in one transfer.");
-        }
-        if (entries.Count == 0) throw new InvalidOperationException("There is nothing to send (empty selection or empty folder).");
-
-        string title = entries.Count == 1 ? entries[0].Path : $"{entries.Count:N0} files";
-        if (_paths.Count == 1 && Directory.Exists(_paths[0])) title = Path.GetFileName(Path.GetFullPath(_paths[0]).TrimEnd(Path.DirectorySeparatorChar)) + $" ({entries.Count:N0} files)";
-        _job.SetManifest(files, total, title);
-        return entries;
+        var m = Manifest.Build(_paths);
+        _job.SetManifest(m.Files, m.Total, m.Title);
+        return m.Files.Select(f => new FileEntry { Id = f.Id, Path = f.Path, Size = f.Size, MTimeTicks = f.MTimeTicks }).ToList();
     }
 
     private Dictionary<int, bool[]> ApplyResume(List<ResumeEntry>? entries, int chunkSize)

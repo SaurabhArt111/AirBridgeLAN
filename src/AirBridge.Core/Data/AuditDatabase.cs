@@ -8,10 +8,10 @@ using Microsoft.Data.Sqlite;
 namespace AirBridge.Core.Data;
 
 /// <summary>
-/// Encrypted (SQLCipher) audit + state database. Writes are queued and batched into transactions on a
+/// Encrypted (SQLite3 Multiple Ciphers) audit + state database. Writes are queued and batched into transactions on a
 /// single background thread so that logging 100k small files never slows a transfer down.
 /// </summary>
-public sealed class AuditDatabase : IAsyncDisposable
+public sealed class AuditDatabase : IAuditSink, IAsyncDisposable
 {
     private sealed record FlushRequest(TaskCompletionSource Done);
 
@@ -22,7 +22,7 @@ public sealed class AuditDatabase : IAsyncDisposable
 
     public void Initialize()
     {
-        AppPaths.EnsureCreated();
+        AppPaths.EnsureUserDir();
         SQLitePCL.Batteries_V2.Init();
 
         var csb = new SqliteConnectionStringBuilder
@@ -63,7 +63,7 @@ CREATE INDEX IF NOT EXISTS ix_peers_fp ON peers(fingerprint);");
 
     private static string LoadOrCreateKey()
     {
-        // The DB key is random, never typed by a person, and wrapped with DPAPI (machine scope).
+        // The DB key is random, never typed by a person, and wrapped with DPAPI for this Windows user.
         if (File.Exists(AppPaths.DatabaseKeyFile))
             return Encoding.UTF8.GetString(Dpapi.Unprotect(File.ReadAllBytes(AppPaths.DatabaseKeyFile)));
 
@@ -205,6 +205,47 @@ ON CONFLICT(device_id) DO UPDATE SET hostname=$h, ip=$ip, mac=COALESCE($mac,mac)
         }
     }
 
+    /// <summary>Copies the log and the remembered devices of AirBridge 1.0/1.1. Returns the number of log lines.</summary>
+    public int ImportLegacy(string file, string key)
+    {
+        if (_db == null) return 0;
+        // The old file was written by SQLCipher 4; this tells SQLite3 Multiple Ciphers to read that format.
+        var csb = new SqliteConnectionStringBuilder
+        {
+            DataSource = new Uri(Path.GetFullPath(file)).AbsoluteUri + "?cipher=sqlcipher&legacy=4",
+            Password = key, Mode = SqliteOpenMode.ReadOnly, Pooling = false,
+        };
+        using var old = new SqliteConnection(csb.ToString());
+        old.Open();
+        lock (_dbLock)
+        {
+            using var tx = _db.BeginTransaction();
+            int rows = Copy(old, tx, "INSERT INTO", "activity",
+                "ts_utc,category,action,status,summary,before_value,after_value,peer_name,peer_ip,peer_mac,peer_device_id,direction,file_name,size_bytes,speed_mbps,duration_ms,sha256,hash_status");
+            Copy(old, tx, "INSERT OR IGNORE INTO", "peers", "device_id,hostname,ip,mac,os,fingerprint,trusted,first_seen,last_seen");
+            tx.Commit();
+            return rows;
+        }
+    }
+
+    private int Copy(SqliteConnection from, SqliteTransaction tx, string verb, string table, string columns)
+    {
+        int n = columns.Split(',').Length, rows = 0;
+        using var read = from.CreateCommand();
+        read.CommandText = $"SELECT {columns} FROM {table} ORDER BY rowid";
+        using var write = _db!.CreateCommand();
+        write.Transaction = tx;
+        write.CommandText = $"{verb} {table}({columns}) VALUES({string.Join(",", Enumerable.Range(0, n).Select(i => "$p" + i))})";
+        for (int i = 0; i < n; i++) write.Parameters.AddWithValue("$p" + i, DBNull.Value);
+        using var r = read.ExecuteReader();
+        while (r.Read())
+        {
+            for (int i = 0; i < n; i++) write.Parameters[i].Value = r.GetValue(i);
+            rows += write.ExecuteNonQuery();
+        }
+        return rows;
+    }
+
     // ---------------------------------------------------------------- reading / export
 
     public IReadOnlyList<AuditEntry> Query(string? search = null, string? category = null, int limit = 500, int offset = 0)
@@ -222,7 +263,7 @@ WHERE ($cat IS NULL OR category=$cat)
        OR peer_name LIKE $like ESCAPE '\' OR peer_ip LIKE $like ESCAPE '\' OR peer_mac LIKE $like ESCAPE '\'
        OR before_value LIKE $like ESCAPE '\' OR after_value LIKE $like ESCAPE '\' OR sha256 LIKE $like ESCAPE '\'
        OR status LIKE $like ESCAPE '\')
-ORDER BY id DESC LIMIT $lim OFFSET $off";
+ORDER BY ts_utc DESC, id DESC LIMIT $lim OFFSET $off";
             bool hasQ = !string.IsNullOrWhiteSpace(search);
             c.Parameters.AddWithValue("$cat", string.IsNullOrEmpty(category) ? DBNull.Value : category);
             c.Parameters.AddWithValue("$q", hasQ ? search!.Trim() : DBNull.Value);

@@ -76,8 +76,18 @@ public sealed class NetworkActivationOptions
     public string? PreferredAdapterId { get; init; }
     public int TransferPort { get; init; } = 45600;
     public int DiscoveryPort { get; init; } = 45601;
+    /// <summary>TCP and UDP port for phones (LocalSend protocol); null = keep it closed.</summary>
+    public int? LocalSendPort { get; init; }
     public bool ForceTransferSubnet { get; init; }
     public string DeviceSeed { get; init; } = Environment.MachineName;
+
+    /// <summary>The helper runs elevated and does not trust its caller: anything outside these limits is refused.</summary>
+    public void Validate()
+    {
+        static bool Port(int p) => p is >= 1024 and <= 65535;
+        if (!Port(TransferPort) || !Port(DiscoveryPort) || LocalSendPort is { } l && !Port(l)) throw new NetworkStateException("Ports must be between 1024 and 65535.");
+        if (PreferredAdapterId is { Length: > 64 } || DeviceSeed is not { Length: > 0 and <= 64 }) throw new NetworkStateException("Invalid request.");
+    }
 }
 
 public sealed class ActivationResult
@@ -103,7 +113,7 @@ public sealed class RecoveryStore
 
     public void Save(RecoveryState state)
     {
-        AppPaths.EnsureCreated();
+        AppPaths.EnsureMachineDir();
         string tmp = AppPaths.RecoveryFile + ".tmp";
         using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
         {
@@ -113,22 +123,31 @@ public sealed class RecoveryStore
         File.Move(tmp, AppPaths.RecoveryFile, overwrite: true);
     }
 
-    public RecoveryState? Load()
+    // Left behind by AirBridge 1.0/1.1 (only the elevated helper can see it).
+    private static string LegacyFile => Path.Combine(AppPaths.LegacyDir, "recovery.json");
+
+    public RecoveryState? Load() => Read(AppPaths.RecoveryFile, setAsideIfBroken: true) ?? Read(LegacyFile, setAsideIfBroken: false);
+
+    private static RecoveryState? Read(string file, bool setAsideIfBroken)
     {
+        for (int attempt = 0; ; attempt++)
         try
         {
-            if (!File.Exists(AppPaths.RecoveryFile)) return null;
-            return JsonSerializer.Deserialize<RecoveryState>(File.ReadAllText(AppPaths.RecoveryFile));
+            if (!File.Exists(file)) return null;
+            return JsonSerializer.Deserialize<RecoveryState>(File.ReadAllText(file));
         }
-        catch
+        catch (IOException) when (attempt < 5) { Thread.Sleep(40); }        // being replaced by the other process right now
+        catch (JsonException)
         {
-            try { File.Move(AppPaths.RecoveryFile, AppPaths.RecoveryFile + ".corrupt", overwrite: true); } catch { }
+            if (setAsideIfBroken) try { File.Move(file, file + ".corrupt", overwrite: true); } catch { }
             return null;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     public void Delete()
     {
-        try { File.Delete(AppPaths.RecoveryFile); } catch { }
+        foreach (var f in new[] { AppPaths.RecoveryFile, LegacyFile })
+            try { File.Delete(f); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }

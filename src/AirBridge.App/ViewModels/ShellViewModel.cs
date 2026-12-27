@@ -95,7 +95,7 @@ public sealed partial class ShellViewModel : ObservableObject
         (StatusKind, StatusText) = st switch
         {
             TransferModeState.Active => (StatusKind.Active, "Transfer Mode Active"),
-            TransferModeState.Applying => (StatusKind.Busy, "Applying network settings…"),
+            TransferModeState.Applying => (StatusKind.Busy, "Waiting for Windows…"),
             TransferModeState.Reverting => (StatusKind.Busy, "Restoring defaults…"),
             TransferModeState.Error => (StatusKind.Error, "Needs attention - defaults not restored"),
             _ => (StatusKind.Protected, "Protected / Default"),
@@ -149,7 +149,7 @@ public sealed partial class ShellViewModel : ObservableObject
             rs.ChangedCategory ? "Private" : "unchanged"));
         AppliedChanges.Add(new ChangeLine("Firewall", "no AirBridge rules",
             rs.CreatedFirewallRules.Count == 0 ? "-" :
-            $"{rs.CreatedFirewallRules.Count} temporary allow rules (TCP {_settings.Current.TransferPort}, UDP {_settings.Current.DiscoveryPort}) for this subnet only"));
+            $"{rs.CreatedFirewallRules.Count} temporary allow rules (TCP {_settings.Current.TransferPort}, UDP {_settings.Current.DiscoveryPort}{(_settings.Current.PhonesEnabled ? $", phones {_settings.Current.PhonesPort}" : "")}) for this subnet only"));
     }
 
     private void UpdateCountdown()

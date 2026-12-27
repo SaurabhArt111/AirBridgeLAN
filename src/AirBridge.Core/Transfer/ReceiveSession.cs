@@ -164,6 +164,12 @@ internal sealed class ReceiveSession
             _job.SetStatus(TransferStatus.WaitingForAccept);
 
             if (invalid != null) { await Decline(invalid, ct).ConfigureAwait(false); return; }
+            string from = _svc.Settings.Current.ReceiveFrom;
+            if (from == "Nobody" || from == "Trusted" && !_svc.Audit.IsTrusted(_peerFp))
+            {
+                await Decline(from == "Nobody" ? "The receiving PC does not accept files right now." : "The receiving PC accepts files from remembered devices only.", ct).ConfigureAwait(false);
+                return;
+            }
 
             long resumed = _files.Sum(f => ChunksBytes(f));
             _job.ResumedBytes = resumed; _job.SetBytes(resumed);
@@ -237,6 +243,8 @@ internal sealed class ReceiveSession
             var control = ControlLoopAsync(ct);
             if (await Task.WhenAny(control, _allDone.Task).ConfigureAwait(false) == control) await control.ConfigureAwait(false);
             _finishedOk = true;
+            if (req.IsText && _files.Length == 1 && _files[0].Entry.Size <= 1 << 20 && _job.Status == TransferStatus.Completed)
+                try { _svc.RaiseText(_job.PeerName, File.ReadAllText(_files[0].FinalPath)); } catch (IOException) { }
             _cts.Cancel();
             await Task.WhenAny(saver, Task.Delay(1000)).ConfigureAwait(false);
         }
@@ -296,7 +304,7 @@ internal sealed class ReceiveSession
         {
             var e = entries[i];
             if (e.Id != i || e.Size < 0) return "Invalid file list.";
-            string? requested = SafePath.Resolve(root, e.Path);
+            string? requested = SafePath.Resolve(root, _svc.Settings.Current.SortReceived ? ReceivedFolder.Sorted(e.Path) : e.Path);
             if (requested == null) return $"Unsafe or invalid file name rejected: {Truncate(e.Path)}";
             if (!seen.Add(requested)) return $"Duplicate file name in the list: {Truncate(e.Path)}";
 
@@ -463,7 +471,7 @@ internal sealed class ReceiveSession
         SafeFileHandle h;
         lock (f.Lock)
         {
-            if (f.Finalizing) return;
+            if (f.Finalizing || _discardState) return;           // cancelled: do not create the partial file again
             h = f.Handle ??= OpenPartFile(f);
         }
         await RandomAccess.WriteAsync(h, buf.AsMemory(0, len), (long)idx * _chunkSize, ct).ConfigureAwait(false);
@@ -555,6 +563,7 @@ internal sealed class ReceiveSession
             {
                 if (ok)
                 {
+                    if (_svc.Settings.Current.MarkReceived) DownloadMark.Set(f.PartPath);       // before the file gets its real name
                     await WhenUnlockedAsync(() => { File.Move(f.PartPath, f.FinalPath, overwrite: false); return true; }, _cts.Token).ConfigureAwait(false);
                     // The content is verified and in place; a refused timestamp must not turn that into a failure.
                     try { File.SetLastWriteTimeUtc(f.FinalPath, new DateTime(f.Entry.MTimeTicks, DateTimeKind.Utc)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

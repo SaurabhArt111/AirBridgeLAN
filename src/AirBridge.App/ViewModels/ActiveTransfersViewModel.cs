@@ -90,13 +90,16 @@ public sealed partial class TransferItemViewModel : ObservableObject
             ? $"Confirmation code {j.PairingCode} - it must match the code on {j.PeerName}" : "";
 
         // SHA-256 badge
-        int total = j.FileCount, ok = j.FilesVerified;
+        int total = j.FileCount, ok = j.FilesVerified, done = j.FilesDone;
+        bool phone = j.Kind == PeerKind.LocalSend;
         bool mismatch = j.Files.Any(f => f.Status == FileStatus.HashMismatch);
         if (total == 0) { HashBadge = HashBadge.None; HashText = ""; }
         else if (mismatch) { HashBadge = HashBadge.Failed; HashText = "SHA-256 mismatch"; }
         else if (j.Files.Any(f => f.Status == FileStatus.Failed)) { HashBadge = HashBadge.Failed; HashText = "Not every file could be checked"; }
         else if (ok == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "SHA-256 verified" : $"SHA-256 verified · {ok}/{total} files"; }
         else if (j.Files.Any(f => f.Status == FileStatus.Verifying)) { HashBadge = HashBadge.Pending; HashText = $"Verifying SHA-256 · {ok}/{total}"; }
+        else if (phone && done == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "Complete" : $"Complete · {done}/{total} files"; }      // no checksum in that protocol: do not claim one
+        else if (phone) { HashBadge = HashBadge.Pending; HashText = $"{done}/{total} files"; }
         else { HashBadge = HashBadge.Pending; HashText = $"SHA-256 verified {ok}/{total}"; }
 
         History = j.SpeedHistoryMBps;

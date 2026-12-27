@@ -2,8 +2,8 @@
 //
 // Explorer loads this instead of starting AirBridge.exe directly, for two reasons:
 //   * Windows 11 only shows IExplorerCommand handlers in its new menu (under "App extensions").
-//   * AirBridge.exe runs as administrator. Starting it for every click would show a UAC prompt every time.
-//     When AirBridge is already running, this DLL just drops the selected paths into its inbox: no prompt.
+//   * One entry for any number of selected items. When AirBridge is already running, this DLL just drops the selected paths
+//     into its inbox; otherwise it also starts AirBridge (with normal rights, no prompt).
 //
 // The inbox (%LOCALAPPDATA%\AirBridge\inbox\*.txt, UTF-8, one path per line) only pre-selects files.
 // Nothing is ever sent from here: the person still has to click a PC in AirBridge.
@@ -53,7 +53,7 @@ static HRESULT CopyText(const wchar_t* text, LPWSTR* out)
 
 static bool AppIsRunning()
 {
-    // The mutex belongs to an elevated process, so "access denied" also means "it exists".
+    // "Access denied" means it exists but belongs to another user or to an elevated process.
     HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\AirBridgeLAN.SingleInstance");
     if (m) { CloseHandle(m); return true; }
     return GetLastError() == ERROR_ACCESS_DENIED;

@@ -8,7 +8,7 @@ namespace AirBridge.App.Services;
 /// </summary>
 public sealed class TrayIcon : IDisposable
 {
-    private const uint WM_APP_TRAY = 0x8000 + 77, WM_CONTEXTMENU = 0x007B, WM_NULL = 0;
+    private const uint WM_APP_TRAY = 0x8000 + 77, WM_CONTEXTMENU = 0x007B, WM_NULL = 0, WM_HOTKEY = 0x0312, WM_ENDSESSION = 0x0016;
     private const uint NIN_SELECT = 0x0400, NIN_KEYSELECT = 0x0401;
     private const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
     private const uint NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_INFO = 0x10, NIF_SHOWTIP = 0x80;
@@ -53,7 +53,8 @@ public sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr DefWindowProcW(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string s);
-    [DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr h, uint msg, uint action, IntPtr p);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr h, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr h, int id);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImageW(IntPtr inst, string name, uint type, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int i);
@@ -75,6 +76,16 @@ public sealed class TrayIcon : IDisposable
 
     public event Action? LeftClick;
     public event Action? MenuRequested;
+    public event Action? HotkeyPressed;
+    /// <summary>Windows is signing out or shutting down. Runs before Windows ends the process.</summary>
+    public event Action? SessionEnding;
+
+    /// <summary>Ctrl+Alt+B from anywhere. False if another program already uses it.</summary>
+    public bool SetHotkey(bool on)
+    {
+        UnregisterHotKey(_hwnd, 1);
+        return !on || RegisterHotKey(_hwnd, 1, 0x4000 | 0x0002 | 0x0001 /* NOREPEAT | CONTROL | ALT */, 'B');
+    }
 
     public TrayIcon(string iconPath)
     {
@@ -86,10 +97,7 @@ public sealed class TrayIcon : IDisposable
         // A normal (never shown) window, not a message-only one: only top-level windows hear "TaskbarCreated".
         _hwnd = CreateWindowExW(0, ClassName, null, 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, inst, IntPtr.Zero);
 
-        // We run elevated, Explorer does not: allow exactly these two messages through (see UipiDragDropFix).
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
-        ChangeWindowMessageFilterEx(_hwnd, _taskbarCreated, 1, IntPtr.Zero);
-        ChangeWindowMessageFilterEx(_hwnd, WM_APP_TRAY, 1, IntPtr.Zero);
 
         const uint IMAGE_ICON = 1, LR_LOADFROMFILE = 0x10;
         _icon = LoadImageW(IntPtr.Zero, iconPath, IMAGE_ICON, GetSystemMetrics(49 /* SM_CXSMICON */), GetSystemMetrics(50), LR_LOADFROMFILE);
@@ -161,6 +169,8 @@ public sealed class TrayIcon : IDisposable
                 }
                 return IntPtr.Zero;
             }
+            if (msg == WM_HOTKEY) { HotkeyPressed?.Invoke(); return IntPtr.Zero; }
+            if (msg == WM_ENDSESSION && w != IntPtr.Zero) SessionEnding?.Invoke();
             if (msg == _taskbarCreated && msg != 0 && !_disposed) Add();          // Explorer restarted: put the icon back
         }
         catch { /* an exception must not cross the native boundary */ }
@@ -173,6 +183,7 @@ public sealed class TrayIcon : IDisposable
         _disposed = true;
         var d = Data(0);
         Shell_NotifyIconW(NIM_DELETE, ref d);
+        UnregisterHotKey(_hwnd, 1);
         DestroyWindow(_hwnd);
         if (_icon != IntPtr.Zero) DestroyIcon(_icon);
     }

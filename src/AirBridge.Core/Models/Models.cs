@@ -51,9 +51,15 @@ public sealed class PeerRecord
     public DateTime LastSeenUtc { get; set; }
 }
 
+/// <summary>How a device talks to us: another PC with AirBridge, or anything with the LocalSend app.</summary>
+public enum PeerKind { AirBridge, LocalSend }
+
 /// <summary>A device discovered on the LAN.</summary>
 public sealed class Peer
 {
+    public PeerKind Kind { get; init; }
+    /// <summary>LocalSend only: mobile, desktop, web, headless or server.</summary>
+    public string DeviceType { get; set; } = "";
     public string DeviceId { get; init; } = "";
     public string Name { get; set; } = "";
     public string Os { get; set; } = "";

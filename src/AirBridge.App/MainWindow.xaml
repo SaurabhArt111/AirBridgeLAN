@@ -6,6 +6,9 @@
 
     <!-- RootGrid is the element that carries RequestedTheme (System / Light / Dark). It stays transparent so Mica shows through. -->
     <Grid x:Name="RootGrid">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="Paste_Invoked" />
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -74,7 +77,7 @@
 
                 <InfoBar Grid.Row="0" Margin="24,0,24,8" Severity="Warning" IsClosable="True"
                          IsOpen="{x:Bind Shell.ShowRecoveryNotice, Mode=TwoWay}"
-                         Title="Recovered from an unexpected shutdown"
+                         Title="Recovered from an unexpected end"
                          Message="Transfer Mode was still active when AirBridge last stopped (crash or power loss). Your network settings have been restored to their defaults." />
 
                 <InfoBar Grid.Row="1" Margin="24,0,24,8" Severity="Error" IsClosable="False"

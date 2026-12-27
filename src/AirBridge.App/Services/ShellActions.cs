@@ -7,8 +7,8 @@ namespace AirBridge.App.Services;
 public static class ShellActions
 {
     /// <summary>
-    /// Opens a file or folder WITHOUT administrator rights. AirBridge itself is elevated; starting a received file directly would run
-    /// it as administrator. explorer.exe passes the request on to the normal desktop shell, which opens it with the user's own rights.
+    /// Opens a file or folder the way a double-click in Explorer does, so SmartScreen checks programs that came from another PC. Going
+    /// through explorer.exe also drops admin rights, in case somebody started AirBridge itself as administrator.
     /// </summary>
     public static void OpenAsUser(string path)
     {
@@ -20,7 +20,16 @@ public static class ShellActions
         if (File.Exists(path) || Directory.Exists(path)) Explorer($"/select,\"{path}\"");
     }
 
-    public static void OpenUri(string uri) => Explorer($"\"{uri}\"");
+    /// <summary>Web links only: a received text must not be able to start anything else.</summary>
+    public static bool IsWebLink(string text, out Uri link) =>
+        Uri.TryCreate(text.Trim(), UriKind.Absolute, out link!) && (link.Scheme == Uri.UriSchemeHttps || link.Scheme == Uri.UriSchemeHttp);
+
+    public static void OpenLink(Uri link)
+    {
+        if (link.Scheme != Uri.UriSchemeHttps && link.Scheme != Uri.UriSchemeHttp) return;
+        try { using var p = Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
 
     private static void Explorer(string arguments)
     {

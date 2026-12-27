@@ -1,37 +1,35 @@
-using System.Diagnostics;
-
 namespace AirBridge.Core;
 
 /// <summary>
-/// Orchestrates "Transfer Mode": network apply → TLS listener → discovery → watchdog, and the exact reverse on stop.
+/// Orchestrates "Transfer Mode": network apply (through the elevated helper) → listeners → discovery, and the exact reverse on stop.
 /// Any failure while activating rolls everything back, so the PC never stays half-configured.
 /// </summary>
 public sealed class TransferModeController
 {
-    private readonly NetworkStateManager _net;
+    private readonly HelperClient _net;
     private readonly PeerDiscoveryService _discovery;
+    private readonly LocalSendService _phones;
     private readonly FileTransferService _transfer;
     private readonly SettingsStore _settings;
     private readonly AuditDatabase _audit;
     private readonly DeviceCertificate _cert;
     private readonly DeviceIdentity _self;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private Process? _watchdog;
     private Timer? _idleTimer;
 
     public TransferModeState State => _net.State;
     public ActivationResult? Active { get; private set; }
     public string? LastError { get; private set; }
     public DateTime? AutoRevertDeadlineUtc { get; private set; }
-    /// <summary>Set when start-up found (and repaired) a dirty state from a crash or power loss.</summary>
+    /// <summary>The helper had to restore the settings because the last session ended abnormally.</summary>
     public bool RecoveredOnStartup { get; private set; }
 
     public event Action? Changed;
 
-    public TransferModeController(NetworkStateManager net, PeerDiscoveryService discovery, FileTransferService transfer,
+    public TransferModeController(HelperClient net, PeerDiscoveryService discovery, FileTransferService transfer, LocalSendService phones,
         SettingsStore settings, AuditDatabase audit, DeviceCertificate cert, DeviceIdentity self)
     {
-        _net = net; _discovery = discovery; _transfer = transfer; _settings = settings; _audit = audit; _cert = cert; _self = self;
+        _net = net; _discovery = discovery; _transfer = transfer; _phones = phones; _settings = settings; _audit = audit; _cert = cert; _self = self;
         _net.StateChanged += _ => Changed?.Invoke();
     }
 
@@ -40,10 +38,22 @@ public sealed class TransferModeController
 
     // ------------------------------------------------------------------------------------ start-up recovery
 
-    public async Task RecoverOnStartupAsync()
+    /// <param name="mayAsk">False when started hidden at sign-in: do not greet the person with a UAC prompt.</param>
+    public async Task RecoverOnStartupAsync(bool mayAsk)
     {
-        try { RecoveredOnStartup = await _net.RecoverIfDirtyAsync().ConfigureAwait(false); }
-        catch (Exception ex) { LastError = "Automatic recovery failed: " + ex.Message; }
+        if (HelperClient.ReadReport(_settings.Current.LastHelperReport) is { } report)
+        {
+            foreach (var e in report.Entries) _audit.Log(e);
+            _settings.Current.LastHelperReport = report.Id;
+            _settings.Save(raiseChanged: false);
+            RecoveredOnStartup = true;
+        }
+        if (await _net.FindLeftoversAsync().ConfigureAwait(false))
+        {
+            LastError = "The last session ended before your network settings were put back. Press Stop & Revert to restore them.";
+            Changed?.Invoke();
+            if (mayAsk && await DeactivateAsync("crash / power-loss recovery").ConfigureAwait(false)) RecoveredOnStartup = true;
+        }
         Changed?.Invoke();
     }
 
@@ -62,12 +72,21 @@ public sealed class TransferModeController
                 Active = await _net.ActivateAsync(new NetworkActivationOptions
                 {
                     PreferredAdapterId = adapterId, TransferPort = s.TransferPort, DiscoveryPort = s.DiscoveryPort,
-                    ForceTransferSubnet = s.ForceTransferSubnet, DeviceSeed = _self.Id,
+                    LocalSendPort = s.PhonesEnabled ? s.PhonesPort : null, ForceTransferSubnet = s.ForceTransferSubnet, DeviceSeed = _self.Id,
                 }).ConfigureAwait(false);
 
-                _watchdog = TryLaunchWatchdog();          // a second process that reverts even if we are killed
                 _transfer.StartListening();
                 _discovery.Start(s.DiscoveryPort, s.TransferPort, _cert.Fingerprint, Active.AdapterId);
+                if (s.PhonesEnabled)
+                {
+                    try { _phones.Start(s.PhonesPort, System.Net.IPAddress.Parse(Active.LocalIp)); }
+                    catch (System.Net.Sockets.SocketException ex)
+                    {
+                        // Usually the LocalSend app itself is open on this PC. PC-to-PC transfers still work.
+                        LastError = $"Phones cannot connect: port {s.PhonesPort} is in use on this PC. Close the LocalSend app, or change the port in Settings.";
+                        _audit.Log(AuditCategory.System, "PhonesUnavailable", ex.Message, "Warning");
+                    }
+                }
 
                 _transfer.TouchActivity();
                 StartIdleTimer();
@@ -108,19 +127,18 @@ public sealed class TransferModeController
     {
         _idleTimer?.Dispose(); _idleTimer = null; AutoRevertDeadlineUtc = null;
         try { await _discovery.StopAsync().ConfigureAwait(false); } catch { }
+        try { await _phones.StopAsync().ConfigureAwait(false); } catch { }
         try { await _transfer.StopListeningAsync().ConfigureAwait(false); } catch { }
         try
         {
             await _net.RevertAsync(reason).ConfigureAwait(false);
+            if (Active != null) _audit.Log(AuditCategory.System, "TransferModeStopped", $"Transfer Mode stopped ({reason}).");
             Active = null;
-            _audit.Log(AuditCategory.System, "TransferModeStopped", $"Transfer Mode stopped ({reason}).");
-            KillWatchdog();            // only after a CLEAN revert; otherwise it keeps guarding recovery.json
             return true;
         }
         catch (Exception ex)
         {
-            LastError = ex.Message;
-            if (!swallow) return false;
+            if (!swallow || LastError == null) LastError = ex.Message;
             return false;
         }
     }
@@ -128,7 +146,8 @@ public sealed class TransferModeController
     /// <summary>Called from window-closing / process-exit hooks. Never throws.</summary>
     public async Task ShutdownAsync()
     {
-        try { await DeactivateAsync("application closing").ConfigureAwait(false); } catch { }
+        // No helper = nothing of ours is active; do not end with a UAC prompt. Leftovers are offered again at the next start.
+        if (_net.IsConnected || Active != null) try { await DeactivateAsync("application closing").ConfigureAwait(false); } catch { }
         try { await _audit.FlushAsync().ConfigureAwait(false); } catch { }
     }
 
@@ -159,66 +178,6 @@ public sealed class TransferModeController
                 _audit.Log(AuditCategory.System, "AutoRevert", $"No activity for {_settings.Current.AutoRevertMinutes} min - reverting automatically.", "Warning");
                 await DeactivateAsync("idle timeout").ConfigureAwait(false);
             });
-        }
-    }
-
-    // ------------------------------------------------------------------------------------ watchdog
-
-    private Process? TryLaunchWatchdog()
-    {
-        try
-        {
-            string? exe = Environment.ProcessPath;
-            if (exe == null) return null;
-            return Process.Start(new ProcessStartInfo(exe, $"{Watchdog.Arg} {Environment.ProcessId}")
-            { UseShellExecute = false, CreateNoWindow = true });
-        }
-        catch (Exception ex)
-        {
-            _audit.Log(AuditCategory.System, "WatchdogStart", "Could not start the revert watchdog: " + ex.Message, "Warning");
-            return null;
-        }
-    }
-
-    private void KillWatchdog()
-    {
-        try { if (_watchdog is { HasExited: false }) _watchdog.Kill(); } catch { }
-        try { _watchdog?.Dispose(); } catch { }
-        _watchdog = null;
-    }
-}
-
-/// <summary>
-/// Out-of-process safety net. The app starts itself as "AirBridge.exe --watchdog &lt;pid&gt;" when Transfer Mode turns on.
-/// If the main process dies in ANY way (crash, Task Manager, bluescreen-less kill) the watchdog notices and reverts
-/// using recovery.json. (A power cut kills both - that case is handled by the start-up recovery on the next launch.)
-/// </summary>
-public static class Watchdog
-{
-    public const string Arg = "--watchdog";
-
-    public static async Task<int> RunAsync(int ownerPid)
-    {
-        try
-        {
-            using var owner = Process.GetProcessById(ownerPid);
-            await owner.WaitForExitAsync().ConfigureAwait(false);
-        }
-        catch (ArgumentException) { /* already gone */ }
-
-        await Task.Delay(1500).ConfigureAwait(false);       // let a graceful shutdown finish its own revert first
-        var audit = new AuditDatabase();
-        try
-        {
-            audit.Initialize();
-            var net = new NetworkStateManager(audit, new FirewallService(), new RecoveryStore());
-            await net.RecoverIfDirtyAsync().ConfigureAwait(false);
-            return 0;
-        }
-        catch { return 1; }
-        finally
-        {
-            try { await audit.FlushAsync().ConfigureAwait(false); await audit.DisposeAsync().ConfigureAwait(false); } catch { }
         }
     }
 }

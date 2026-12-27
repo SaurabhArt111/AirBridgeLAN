@@ -89,6 +89,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <StackPanel Spacing="6">
@@ -105,16 +106,28 @@
                     <TextBlock Text="Send folder" Style="{StaticResource TileLabel}" />
                 </StackPanel>
                 <StackPanel Grid.Row="1" Spacing="6">
+                    <Button Style="{StaticResource TileButton}" Click="Paste_Click" AutomationProperties.Name="Paste from the clipboard"><FontIcon Glyph="&#xE77F;" FontSize="18" /></Button>
+                    <TextBlock Text="Paste" Style="{StaticResource TileLabel}" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
+                    <Button Style="{StaticResource TileButton}" Click="Drop_Click" AutomationProperties.Name="Drop window"><FontIcon Glyph="&#xE8C8;" FontSize="18" /></Button>
+                    <TextBlock Text="Drop window" Style="{StaticResource TileLabel}" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="2" Spacing="6">
                     <Button Style="{StaticResource TileButton}" Click="Received_Click" AutomationProperties.Name="Received files"><FontIcon Glyph="&#xE896;" FontSize="18" /></Button>
                     <TextBlock Text="Received" Style="{StaticResource TileLabel}" />
                 </StackPanel>
-                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
+                <StackPanel Grid.Row="2" Spacing="6">
                     <Button Style="{StaticResource TileButton}" Click="Transfers_Click" AutomationProperties.Name="Transfers"><FontIcon Glyph="&#xE8AB;" FontSize="18" /></Button>
                     <TextBlock Text="Transfers" Style="{StaticResource TileLabel}" />
                 </StackPanel>
-                <StackPanel Grid.Row="1" Grid.Column="2" Spacing="6">
+                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6">
                     <Button Style="{StaticResource TileButton}" Click="OpenApp_Click" AutomationProperties.Name="Open AirBridge"><FontIcon Glyph="&#xE8A7;" FontSize="18" /></Button>
                     <TextBlock Text="Open app" Style="{StaticResource TileLabel}" />
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="2" Spacing="6">
+                    <Button Style="{StaticResource TileButton}" Click="Settings_Click" AutomationProperties.Name="Settings"><FontIcon Glyph="&#xE713;" FontSize="18" /></Button>
+                    <TextBlock Text="Settings" Style="{StaticResource TileLabel}" />
                 </StackPanel>
             </Grid>
 
@@ -125,7 +138,7 @@
 
             <InfoBar Severity="Error" IsClosable="False" IsOpen="{x:Bind Shell.HasError, Mode=OneWay}" Message="{x:Bind Shell.ErrorMessage, Mode=OneWay}" />
 
-            <!-- Items waiting for a PC -->
+            <!-- Items waiting for a device -->
             <Border Padding="12,10" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     Visibility="{x:Bind svc:Fn.Vis(Hub.HasPending), Mode=OneWay}">
@@ -144,15 +157,17 @@
                 </Grid>
             </Border>
 
-            <!-- Nearby PCs -->
+            <!-- Nearby devices -->
             <StackPanel Spacing="8" Visibility="{x:Bind svc:Fn.Vis(Shell.IsActive), Mode=OneWay}">
-                <TextBlock Text="Nearby PCs" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <TextBlock Text="Looking… Start Transfer Mode on the other PC too, on the same cable or network."
+                <TextBlock Text="Nearby devices" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock Text="Looking… On the other PC, start Transfer Mode. On a phone, open the LocalSend app on the same Wi-Fi."
                            Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisNot(Hub.HasPeers), Mode=OneWay}" />
                 <ItemsControl ItemsSource="{x:Bind Hub.Peers}" ItemTemplate="{StaticResource PeerRow}" />
                 <TextBlock Text="{x:Bind Shell.SpeedHint, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
                            Visibility="{x:Bind svc:Fn.VisText(Shell.SpeedHint), Mode=OneWay}" />
             </StackPanel>
+
+            <TextBlock Text="{x:Bind Hub.Message, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisText(Hub.Message), Mode=OneWay}" />
 
             <!-- Latest transfers -->
             <ItemsControl ItemsSource="{x:Bind Transfers.Recent}" ItemTemplate="{StaticResource TransferRow}"

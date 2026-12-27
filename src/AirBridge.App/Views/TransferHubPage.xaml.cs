@@ -2,6 +2,7 @@ using AirBridge.App.Services;
 using AirBridge.App.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace AirBridge.App.Views;
@@ -59,7 +60,7 @@ public sealed partial class TransferHubPage : Page
     // Whole zone
     private void Zone_DragOver(object sender, DragEventArgs e)
     {
-        AcceptFiles(e, "Choose a PC to send to");
+        AcceptFiles(e, "Send with AirBridge");
         Highlight(DropZone);
     }
 
@@ -117,6 +118,26 @@ public sealed partial class TransferHubPage : Page
     {
         var folder = NativeDialogs.PickFolder(Hwnd, "Choose a folder to send");
         if (folder != null) ViewModel.SetPending(new[] { folder });
+    }
+
+    private async void Paste_Click(object sender, RoutedEventArgs e)
+    {
+        string problem = await ClipboardService.PasteAsync();
+        if (problem.Length > 0) ViewModel.Message = problem;
+    }
+
+    private void Favorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: PeerViewModel peer } button) return;
+        ViewModel.ToggleFavorite(peer);
+        button.IsChecked = peer.IsFavorite;
+    }
+
+    private async void AddAddress_Click(object sender, RoutedEventArgs e)
+    {
+        string? address = await App.MainWindow!.AskAsync("Add a device by its address",
+            $"Its address is shown in AirBridge's Transfer Hub, or in LocalSend under Settings. This PC is {ViewModel.Shell.LocalIpText}.", "192.168.1.20", "Add");
+        if (!string.IsNullOrWhiteSpace(address)) await ViewModel.AddByAddressAsync(address);
     }
 
     private void PendingPeer_Click(object sender, RoutedEventArgs e)

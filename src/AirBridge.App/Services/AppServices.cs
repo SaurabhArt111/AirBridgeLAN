@@ -11,9 +11,10 @@ public static class AppServices
     public static AuditDatabase Audit { get; private set; } = null!;
     public static DeviceCertificate Certificate { get; private set; } = null!;
     public static DeviceIdentity Self { get; private set; } = null!;
-    public static NetworkStateManager Network { get; private set; } = null!;
+    public static HelperClient Network { get; private set; } = null!;
     public static PeerDiscoveryService Discovery { get; private set; } = null!;
     public static FileTransferService Transfer { get; private set; } = null!;
+    public static LocalSendService Phones { get; private set; } = null!;
     public static TransferModeController Controller { get; private set; } = null!;
     public static ThemeService Theme { get; private set; } = null!;
 
@@ -26,7 +27,8 @@ public static class AppServices
 
     public static void Initialize(DispatcherQueue dispatcher)
     {
-        AppPaths.EnsureCreated();
+        AppPaths.EnsureUserDir();
+        Outbox.Clean();
         Ui = new DispatcherQueueUi(dispatcher);
         Settings = SettingsStore.Load();
 
@@ -36,18 +38,19 @@ public static class AppServices
         Self = DeviceIdentity.Create(Settings.Current.DeviceId);
         Certificate = DeviceCertificate.LoadOrCreate(Self.Name);
 
-        Network = new NetworkStateManager(Audit, new FirewallService(), new RecoveryStore());
+        Network = new HelperClient(Audit);
         Discovery = new PeerDiscoveryService(Self, Audit);
         Transfer = new FileTransferService(Settings, Audit, Certificate, Self);
-        Controller = new TransferModeController(Network, Discovery, Transfer, Settings, Audit, Certificate, Self);
+        Phones = new LocalSendService(Settings, Audit, Certificate, Self, Transfer);
+        Controller = new TransferModeController(Network, Discovery, Transfer, Phones, Settings, Audit, Certificate, Self);
         Theme = new ThemeService();
 
         Shell = new ShellViewModel(Controller, Settings, Ui);
-        Hub = new TransferHubViewModel(Shell, Discovery, Transfer, Ui);
+        Hub = new TransferHubViewModel(Shell, Discovery, Phones, Transfer, Settings, Ui);
         Transfers = new ActiveTransfersViewModel(Transfer, Ui);
         AuditLog = new AuditLogViewModel(Audit, Shell, Ui);
         Received = new ReceivedFilesViewModel(Settings, Ui);
-        SettingsVm = new SettingsViewModel(Settings, Theme, Shell);
+        SettingsVm = new SettingsViewModel(Settings, Theme, Shell, Network, Audit, Controller);
 
         Audit.Log(AuditCategory.App, "AppStarted", $"AirBridge LAN started on {Self.Name} ({Self.Os}).");
     }

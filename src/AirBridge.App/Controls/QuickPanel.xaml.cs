@@ -42,7 +42,7 @@ public sealed partial class QuickPanel : UserControl
     private void Choose(string[] paths)
     {
         if (paths.Length == 0) return;
-        Hub.SetPending(paths, autoSend: false);       // the PC is one click away, right below
+        Hub.SetPending(paths, autoSend: false);       // the device is one click away, right below
         if (Shell.ActivateCommand.CanExecute(null)) Shell.ActivateCommand.Execute(null);
     }
 
@@ -55,6 +55,16 @@ public sealed partial class QuickPanel : UserControl
     }
 
     private void ClearPending_Click(object sender, RoutedEventArgs e) => Hub.ClearPendingCommand.Execute(null);
+
+    private async void Paste_Click(object sender, RoutedEventArgs e)
+    {
+        string problem = await ClipboardService.PasteAsync();
+        if (problem.Length > 0) { Hub.Message = problem; return; }
+        if (Shell.ActivateCommand.CanExecute(null)) Shell.ActivateCommand.Execute(null);
+    }
+
+    private void Drop_Click(object sender, RoutedEventArgs e) { CloseRequested?.Invoke(); App.Drop!.Toggle(); }
+    private void Settings_Click(object sender, RoutedEventArgs e) => OpenMain("settings");
 
     private void Received_Click(object sender, RoutedEventArgs e) => OpenMain("received");
     private void Transfers_Click(object sender, RoutedEventArgs e) => OpenMain("transfers");

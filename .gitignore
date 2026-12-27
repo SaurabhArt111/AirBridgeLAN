@@ -5,3 +5,5 @@ obj/
 *.pfx
 publish/
 dist/
+# the setup file is put here by Publish-AirBridge.bat; upload it with the site, do not commit it
+website/download/

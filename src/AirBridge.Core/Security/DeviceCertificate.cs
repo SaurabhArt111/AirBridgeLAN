@@ -25,13 +25,13 @@ public sealed class DeviceCertificate : IDisposable
 
     public static DeviceCertificate LoadOrCreate(string deviceName)
     {
-        AppPaths.EnsureCreated();
+        AppPaths.EnsureUserDir();
         if (File.Exists(AppPaths.CertificateFile))
         {
             try
             {
                 var pfx = Dpapi.Unprotect(File.ReadAllBytes(AppPaths.CertificateFile));
-                var loaded = new X509Certificate2(pfx, (string?)null, X509KeyStorageFlags.Exportable);
+                var loaded = X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.Exportable);
                 if (loaded.NotAfter > DateTime.Now.AddDays(30)) return new DeviceCertificate(loaded);
                 loaded.Dispose();
             }
@@ -51,7 +51,7 @@ public sealed class DeviceCertificate : IDisposable
         File.WriteAllBytes(AppPaths.CertificateFile, Dpapi.Protect(pfxBytes));
 
         // Re-import: SChannel needs a cert whose private key is attached to a key container (not ephemeral).
-        return new DeviceCertificate(new X509Certificate2(pfxBytes, (string?)null, X509KeyStorageFlags.Exportable));
+        return new DeviceCertificate(X509CertificateLoader.LoadPkcs12(pfxBytes, null, X509KeyStorageFlags.Exportable));
     }
 
     public void Dispose() => Certificate.Dispose();

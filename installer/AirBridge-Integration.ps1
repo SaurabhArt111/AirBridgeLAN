@@ -1,20 +1,21 @@
-# AirBridge LAN - Windows integration. Installed next to AirBridge.exe; used by Setup.exe and by Settings > Windows integration.
+# AirBridge LAN - Windows integration. Installed next to AirBridge.exe; used by Setup.exe and by the elevated helper (Settings > Quick sending).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File AirBridge-Integration.ps1 -Action InstallMenu
 #
 #   InstallMenu / RemoveMenu            "Send with AirBridge" in the File Explorer right-click menu
-#   EnableAutoStart / DisableAutoStart  start hidden in the notification area when you sign in
-#   Status                              prints  menu=modern|classic|none  and  autostart=on|off
+#   Status                              prints  menu=modern|classic|none  (needs no administrator rights)
+#   RemoveOldAutoStart                  deletes the elevated "start with Windows" task of version 1.1
 #   RemoveAll                           used by the uninstaller
 #
-# Needs administrator rights. What InstallMenu changes, and RemoveMenu undoes:
+# Start with Windows is not done here: AirBridge sets it for the signed-in user, without administrator rights.
+# Changing the menu needs administrator rights. What InstallMenu changes, and RemoveMenu undoes:
 #   * HKLM\Software\Classes : the COM class and the verb for files and folders (classic menu / "Show more options" / Windows 10)
 #   * Windows 11 only: registers ShellMenu\AirBridge.ShellMenu.msix (an identity-only package, no program files) and, so that Windows
 #     accepts it, adds its self-signed certificate to "Local Computer > Trusted People". That store only allows app packages signed
 #     with this one key to be installed; it does not make Windows trust websites or programs signed with it.
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('InstallMenu', 'RemoveMenu', 'EnableAutoStart', 'DisableAutoStart', 'Status', 'RemoveAll')]
+    [ValidateSet('InstallMenu', 'RemoveMenu', 'RemoveOldAutoStart', 'Status', 'RemoveAll')]
     [string]$Action
 )
 $ErrorActionPreference = 'Stop'
@@ -75,20 +76,7 @@ function Install-Menu {
     Update-Explorer
 }
 
-function Enable-AutoStart {
-    # The task runs with administrator rights, so it must point at a file that only administrators can replace.
-    $pf = [Environment]::GetFolderPath('ProgramFiles')
-    if (-not $Dir.StartsWith($pf + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Start with Windows works only for the installed version (Program Files). Run the Setup first.' }
-    $who = "$env:USERDOMAIN\$env:USERNAME"
-    Register-ScheduledTask -TaskName $Task -Force `
-        -Description 'Starts AirBridge LAN hidden in the notification area when you sign in. Transfer Mode stays off until you turn it on.' `
-        -Action    (New-ScheduledTaskAction -Execute $Exe -Argument '--tray') `
-        -Trigger   (New-ScheduledTaskTrigger -AtLogOn -User $who) `
-        -Principal (New-ScheduledTaskPrincipal -UserId $who -LogonType Interactive -RunLevel Highest) `
-        -Settings  (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)) | Out-Null
-}
-
-function Disable-AutoStart {
+function Remove-OldAutoStart {
     Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
 }
 
@@ -97,18 +85,15 @@ function Write-Status {
     $v = $Machine.OpenSubKey($Verbs[0])
     if ($v) { $menu = 'classic'; $v.Dispose() }
     if (Get-AppxPackage -Name $Package) { $menu = 'modern' }
-    $auto = if (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue) { 'on' } else { 'off' }
     Write-Output "menu=$menu"
-    Write-Output "autostart=$auto"
 }
 
 try {
     switch ($Action) {
-        'InstallMenu'      { Install-Menu }
-        'RemoveMenu'       { Remove-Menu; Update-Explorer }
-        'EnableAutoStart'  { Enable-AutoStart }
-        'DisableAutoStart' { Disable-AutoStart }
-        'RemoveAll'        { Remove-Menu; Disable-AutoStart; Update-Explorer; exit 0 }
+        'InstallMenu'        { Install-Menu }
+        'RemoveMenu'         { Remove-Menu; Update-Explorer }
+        'RemoveOldAutoStart' { Remove-OldAutoStart }
+        'RemoveAll'          { Remove-Menu; Remove-OldAutoStart; Update-Explorer; exit 0 }
     }
     Write-Status
     exit 0

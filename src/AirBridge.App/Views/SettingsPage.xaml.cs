@@ -15,6 +15,12 @@ public sealed partial class SettingsPage : Page
         Loaded += async (_, _) => await ViewModel.LoadIntegrationAsync();
     }
 
+    private void SaveReport_Click(object sender, RoutedEventArgs e)
+    {
+        string? file = NativeDialogs.SaveFile(Win32.Hwnd(App.MainWindow!), "AirBridge-report.txt", "Text file (*.txt)|*.txt");
+        if (file != null) File.WriteAllText(file, ViewModel.BuildReport());
+    }
+
     private void BrowseFolder_Click(object sender, RoutedEventArgs e)
     {
         var folder = NativeDialogs.PickFolder(Win32.Hwnd(App.MainWindow!), "Choose the default download folder");

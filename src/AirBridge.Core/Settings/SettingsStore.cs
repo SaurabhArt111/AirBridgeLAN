@@ -37,11 +37,40 @@ public sealed class AppSettings
     /// <summary>Always give the adapter the dedicated transfer address, even if it already has a usable one.</summary>
     public bool ForceTransferSubnet { get; set; } = false;
 
+    // ---- phones and other devices with the free LocalSend app
+
+    public bool PhonesEnabled { get; set; } = true;
+    public int PhonesPort { get; set; } = 53317;
+    /// <summary>Optional: phones must enter this before the accept prompt even appears.</summary>
+    public string PhonesPin { get; set; } = "";
+
+    // ---- receiving
+
+    /// <summary>"Everyone" (ask me), "Trusted" (remembered devices only) or "Nobody".</summary>
+    public string ReceiveFrom { get; set; } = "Everyone";
+    /// <summary>Put single files into Pictures, Videos, Music, Documents, ... below the download folder.</summary>
+    public bool SortReceived { get; set; } = false;
+    /// <summary>Tag received files as "from another computer", so SmartScreen and Office Protected View check them.</summary>
+    public bool MarkReceived { get; set; } = true;
+
+    // ---- sending
+
+    /// <summary>Device that gets files without being chosen first ("" = always choose).</summary>
+    public string FavoriteDeviceId { get; set; } = "";
+    /// <summary>Ctrl+Alt+B opens the quick panel from anywhere.</summary>
+    public bool Hotkey { get; set; } = true;
+
+    public string LastHelperReport { get; set; } = "";
+
     public void Normalize()
     {
         TransferPort = Math.Clamp(TransferPort, 1024, 65535);
         DiscoveryPort = Math.Clamp(DiscoveryPort, 1024, 65535);
         if (DiscoveryPort == TransferPort) DiscoveryPort = TransferPort == 65535 ? 65534 : TransferPort + 1;
+        PhonesPort = Math.Clamp(PhonesPort, 1024, 65535);
+        if (PhonesPort == TransferPort || PhonesPort == DiscoveryPort) PhonesPort = 53317;
+        PhonesPin = new string((PhonesPin ?? "").Where(char.IsAsciiLetterOrDigit).Take(12).ToArray());
+        if (ReceiveFrom is not ("Everyone" or "Trusted" or "Nobody")) ReceiveFrom = "Everyone";
         ParallelStreams = Math.Clamp(ParallelStreams, 1, 16);
         ChunkSizeMiB = Math.Clamp(ChunkSizeMiB, 1, 32);
         AutoRevertMinutes = Math.Clamp(AutoRevertMinutes, 0, 24 * 60);
@@ -60,7 +89,7 @@ public sealed class SettingsStore
 
     public static SettingsStore Load()
     {
-        AppPaths.EnsureCreated();
+        AppPaths.EnsureUserDir();
         var store = new SettingsStore();
         try
         {

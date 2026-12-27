@@ -93,6 +93,8 @@ public sealed class Msg
 
     /// <summary>request: this sender understands <see cref="Retry"/>. Older versions ignore both fields.</summary>
     public bool CanRetry { get; set; }
+    /// <summary>request: the single file is a piece of text to show. Older versions just save it as a .txt file.</summary>
+    public bool IsText { get; set; }
     /// <summary>fileresult with Ok = false: not final - send this file again.</summary>
     public bool Retry { get; set; }
 }
@@ -169,6 +171,24 @@ internal static class SafePath
         string prefix = rootFull.EndsWith(Path.DirectorySeparatorChar) ? rootFull : rootFull + Path.DirectorySeparatorChar;
         if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || full.Length > 259) return null;
         return full;
+    }
+
+    /// <summary>
+    /// For names from phones, which may contain characters Windows does not allow: repairs what can be repaired.
+    /// The result still goes through <see cref="Resolve"/>.
+    /// </summary>
+    public static string Clean(string name)
+    {
+        var parts = name.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p is not ("." or "..")).Select(p =>
+        {
+            p = new string(p.Select(c => char.IsControl(c) || Invalid.Contains(c) ? '_' : c).ToArray()).TrimEnd(' ', '.');
+            string stem = Path.GetFileNameWithoutExtension(p), ext = Path.GetExtension(p);
+            if (Reserved.Contains(stem)) stem = "_" + stem;
+            if (ext.Length > 20 || ext.StartsWith(".ab", StringComparison.OrdinalIgnoreCase)) (stem, ext) = (stem + ext.Replace('.', '_'), "");   // .abpart/.abstate are ours
+            if (stem.Length > 100 - ext.Length) stem = stem[..(100 - ext.Length)].TrimEnd(' ', '.');
+            return stem + ext is { Length: > 0 } ok ? ok : "file";
+        }).TakeLast(8).ToList();
+        return parts.Count == 0 ? "file" : string.Join('/', parts);
     }
 
     public static string UniqueName(string path)

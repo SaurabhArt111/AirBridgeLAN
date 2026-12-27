@@ -47,8 +47,9 @@
                     </StackPanel>
                     <ToggleSwitch Header="Turn on Transfer Mode when I choose &quot;Send with AirBridge&quot;"
                                   IsOn="{x:Bind ViewModel.AutoStartOnShellSend, Mode=TwoWay}" OnContent="On" OffContent="Off - I start it myself" />
+                    <ToggleSwitch Header="Ctrl+Alt+B opens the quick panel from anywhere" IsOn="{x:Bind ViewModel.Hotkey, Mode=TwoWay}" OnContent="On" OffContent="Off" />
                     <ToggleSwitch Header="Start with Windows, hidden in the notification area"
-                                  IsOn="{x:Bind ViewModel.StartWithWindows, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.IntegrationReady, Mode=OneWay}"
+                                  IsOn="{x:Bind ViewModel.StartWithWindows, Mode=TwoWay}"
                                   OnContent="On (Transfer Mode stays off until you turn it on)" OffContent="Off" />
                     <ToggleSwitch Header="Closing the window keeps AirBridge in the notification area"
                                   IsOn="{x:Bind ViewModel.CloseToTray, Mode=TwoWay}"
@@ -70,9 +71,33 @@
                         <TextBox Header="Default download folder" Text="{x:Bind ViewModel.DownloadFolder, Mode=TwoWay}" />
                         <Button Grid.Column="1" Content="Browse…" VerticalAlignment="Bottom" Click="BrowseFolder_Click" />
                     </Grid>
+                    <RadioButtons Header="Who may send to this PC" SelectedIndex="{x:Bind ViewModel.ReceiveFromIndex, Mode=TwoWay}">
+                        <x:String>Everyone on the network, after I accept</x:String>
+                        <x:String>Remembered devices only</x:String>
+                        <x:String>Nobody - I only want to send</x:String>
+                    </RadioButtons>
+                    <ToggleSwitch Header="Sort single files into folders by type" IsOn="{x:Bind ViewModel.SortReceived, Mode=TwoWay}"
+                                  OnContent="On - Pictures, Videos, Music, Documents, …" OffContent="Off - everything in one folder" />
+                    <ToggleSwitch Header="Mark received files as coming from another computer" IsOn="{x:Bind ViewModel.MarkReceived, Mode=TwoWay}"
+                                  OnContent="On (recommended) - Windows checks programs before they start, Office opens documents in Protected View" OffContent="Off" />
                     <ToggleSwitch Header="Skip the accept prompt for trusted devices"
                                   IsOn="{x:Bind ViewModel.AutoAcceptTrusted, Mode=TwoWay}"
                                   OnContent="On (only devices you ticked &quot;Remember this device&quot; for)" OffContent="Off - always ask" />
+                </StackPanel>
+            </Border>
+
+            <!-- Phones -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Phones, tablets and Macs" Style="{StaticResource SectionTitleStyle}" />
+                    <ToggleSwitch Header="Exchange files with devices that have the LocalSend app" IsOn="{x:Bind ViewModel.PhonesEnabled, Mode=TwoWay}"
+                                  OnContent="On - only while Transfer Mode is active, encrypted, and you accept every transfer" OffContent="Off" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBox Header="PIN (optional)" Text="{x:Bind ViewModel.PhonesPin, Mode=TwoWay}" MaxLength="12" Width="170" PlaceholderText="none" />
+                        <NumberBox Header="Port (TCP and UDP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.PhonesPort, Mode=TwoWay}" Width="170" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
+                               Text="With a PIN, a phone has to enter it before you are even asked. Leave the port at 53317 unless you changed it in LocalSend as well." />
                 </StackPanel>
             </Border>
 
@@ -109,8 +134,23 @@
                 </StackPanel>
             </Border>
 
+            <!-- Data -->
+            <Border Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Data and help" Style="{StaticResource SectionTitleStyle}" />
+                    <StackPanel Spacing="6" Visibility="{x:Bind svc:Fn.Vis(ViewModel.CanImport), Mode=OneWay}">
+                        <TextBlock Text="Settings, activity log and remembered devices of AirBridge 1.0 / 1.1 are still on this PC." TextWrapping="Wrap" />
+                        <Button Content="Import them" Command="{x:Bind ViewModel.ImportCommand}" />
+                    </StackPanel>
+                    <TextBlock Text="{x:Bind ViewModel.ImportMessage, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisText(ViewModel.ImportMessage), Mode=OneWay}" />
+                    <Button Content="Save a report for troubleshooting…" Click="SaveReport_Click" />
+                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
+                               Text="The report leaves out device names, addresses and file names. AirBridge sends nothing by itself and works without internet." />
+                </StackPanel>
+            </Border>
+
             <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
-                       Text="Settings are saved automatically. AirBridge LAN stores its data in %ProgramData%\AirBridgeLAN (audit database is encrypted)." />
+                       Text="Settings are saved automatically. AirBridge LAN keeps its data in %LOCALAPPDATA%\AirBridge, for your Windows account only; the activity log is encrypted." />
         </StackPanel>
         </Grid>
     </ScrollViewer>

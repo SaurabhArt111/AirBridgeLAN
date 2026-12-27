@@ -7,7 +7,8 @@ public enum TransferStatus
     Preparing, Connecting, WaitingForAccept, Transferring, Paused, Completed, Failed, Cancelled, Declined, Interrupted
 }
 
-public enum FileStatus { Pending, Transferring, Verifying, Verified, HashMismatch, Failed }
+/// <summary><c>Done</c>: complete, but the other side offers no checksum to compare (phones).</summary>
+public enum FileStatus { Pending, Transferring, Verifying, Verified, Done, HashMismatch, Failed }
 
 public sealed class FileProgress
 {
@@ -40,6 +41,7 @@ public sealed class TransferJob
 
     public Guid Id { get; } = Guid.NewGuid();
     public TransferDirection Direction { get; init; }
+    public PeerKind Kind { get; init; }
     public string PeerName { get; set; } = "";
     public string PeerAddress { get; set; } = "";
     public string? PeerMac { get; set; }
@@ -55,6 +57,7 @@ public sealed class TransferJob
     public long TotalBytes { get; private set; }
     public long TransferredBytes => Interlocked.Read(ref _bytes);
     public int FileCount => Files.Count;
+    public int FilesDone => Files.Count(f => f.Status is FileStatus.Verified or FileStatus.Done);
     public int FilesVerified => Files.Count(f => f.Status == FileStatus.Verified);
     public List<FileProgress> Files { get; private set; } = new();
     public string CurrentFile { get; set; } = "";
@@ -96,7 +99,7 @@ public sealed class TransferJob
 
     internal string FailureText()
     {
-        var bad = Files.Where(f => f.Status != FileStatus.Verified).ToList();
+        var bad = Files.Where(f => f.Status is not (FileStatus.Verified or FileStatus.Done)).ToList();
         string names = string.Join(", ", bad.Take(3).Select(f => f.Path + (f.Error != null ? $" ({f.Error})" : "")));
         return $"{bad.Count} file(s) could not be verified: {names}{(bad.Count > 3 ? ", …" : "")}";
     }

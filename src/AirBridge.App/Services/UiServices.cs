@@ -56,6 +56,8 @@ public static class Fmt
     public static string Rate(double bytesPerSec) =>
         bytesPerSec < 1000 ? "0 MB/s" : bytesPerSec >= 1e9 ? $"{bytesPerSec / 1e9:0.00} GB/s" : $"{bytesPerSec / 1e6:0.0} MB/s";
 
+    public static string Items(int n) => n == 1 ? "1 item" : $"{n:N0} items";
+
     public static string Duration(TimeSpan t) =>
         t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes:00}:{t.Seconds:00}";
 }
@@ -100,6 +102,16 @@ public static class Win32
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+
+    public static void SetAppId(string id) => SetCurrentProcessExplicitAppUserModelID(id);
+
+    /// <summary>Every window needs it: the taskbar may ask any of them for the icon.</summary>
+    public static void SetIcon(AppWindow w)
+    {
+        try { w.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AirBridge.ico")); } catch { /* icon is cosmetic */ }
+    }
+
     public static void BringToFront(Window w)
     {
         var h = Hwnd(w);
@@ -109,40 +121,8 @@ public static class Win32
 }
 
 /// <summary>
-/// An elevated process normally cannot receive drag-and-drop from a non-elevated Explorer (UIPI blocks the messages).
-/// Explicitly allowing the three drag-and-drop messages on our window (and its XAML child windows) lifts that for these
-/// messages only. If your Windows build still refuses, use the Browse buttons - they always work.
-/// </summary>
-public static class UipiDragDropFix
-{
-    private const uint MSGFLT_ALLOW = 1;
-    private static readonly uint[] Messages = { 0x0233 /* WM_DROPFILES */, 0x004A /* WM_COPYDATA */, 0x0049 /* WM_COPYGLOBALDATA */ };
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint message, uint action, IntPtr pChangeFilterStruct);
-
-    private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
-    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc proc, IntPtr lParam);
-
-    public static void Enable(IntPtr topLevel)
-    {
-        try
-        {
-            Apply(topLevel);
-            EnumChildWindows(topLevel, (h, _) => { Apply(h); return true; }, IntPtr.Zero);
-        }
-        catch { /* purely best effort */ }
-    }
-
-    private static void Apply(IntPtr hwnd)
-    {
-        foreach (var m in Messages) ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, IntPtr.Zero);
-    }
-}
-
-/// <summary>
-/// Classic Win32 common dialogs called directly (comdlg32 / shell32). They work in an elevated process, where the WinRT
-/// pickers do not, and they need no WinForms/WPF dependency.
+/// Classic Win32 common dialogs called directly (comdlg32 / shell32). They need no window handle
+/// initialisation like the WinRT pickers, and they need no WinForms/WPF dependency.
 /// </summary>
 public static class NativeDialogs
 {

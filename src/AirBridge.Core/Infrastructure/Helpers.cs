@@ -15,7 +15,7 @@ public sealed class CrossProcessLock : IDisposable
 
     public static async Task<CrossProcessLock> AcquireAsync(string path, TimeSpan timeout, CancellationToken ct = default)
     {
-        AppPaths.EnsureCreated();
+        AppPaths.EnsureMachineDir();
         var deadline = DateTime.UtcNow + timeout;
         while (true)
         {
@@ -35,14 +35,14 @@ public sealed class CrossProcessLock : IDisposable
     public void Dispose() { _fs?.Dispose(); _fs = null; }
 }
 
-/// <summary>DPAPI wrapper (machine scope so the elevated app, the watchdog and recovery all can decrypt).</summary>
+/// <summary>DPAPI wrapper. User scope: only this Windows account can decrypt, not other users or services on the PC.</summary>
 public static class Dpapi
 {
     public static byte[] Protect(byte[] data) =>
-        ProtectedData.Protect(data, null, DataProtectionScope.LocalMachine);
+        ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
 
     public static byte[] Unprotect(byte[] data) =>
-        ProtectedData.Unprotect(data, null, DataProtectionScope.LocalMachine);
+        ProtectedData.Unprotect(data, null, DataProtectionScope.CurrentUser);
 }
 
 public static class IPv4Util
@@ -145,6 +145,7 @@ public static class LinkInfo
         string rate = max >= 1000 ? $"{max / 1000:0.0} GB/s" : $"{max:0} MB/s";
         return kind switch
         {
+            LinkKind.WiFi when bps < 200_000_000 => $"This Wi-Fi link is slow ({FormatSpeed(bps)}), probably 2.4 GHz. Join the 5 or 6 GHz network, move closer to the router, or use a cable.",
             LinkKind.WiFi => "Wi-Fi delivers far less than its link rate, and through a router every byte is sent twice. A cable is faster.",
             LinkKind.Usb4 => "USB4 / Thunderbolt link: your SSDs are likely to be the limit, not the cable.",
             _ when bps < 1_000_000_000 => $"This link only negotiated {FormatSpeed(bps)} (about {rate}). Try another cable (Cat 5e or better) or port.",

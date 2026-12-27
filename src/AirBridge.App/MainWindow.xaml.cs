@@ -31,15 +31,18 @@ public sealed partial class MainWindow : Window
         var appWindow = Win32.GetAppWindow(this);
         appWindow.Resize(new SizeInt32(1220, 800));
         appWindow.Closing += AppWindow_Closing;
-        try { appWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AirBridge.ico")); } catch { /* icon is cosmetic */ }
+        Win32.SetIcon(appWindow);
 
         // System / Light / Dark from settings (System = follow Windows live).
         AppServices.Theme.Attach(this, RootGrid, ThemeService.Parse(AppServices.Settings.Current.Theme));
 
-        // Drag & drop into an elevated window needs the UIPI message filter lifted (see UipiDragDropFix).
-        Activated += OnFirstActivated;
+        // Also raised when the window is being hidden.
+        Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) IsShown = true; };
 
-        AppServices.Transfer.ApprovalHandler = ShowApprovalDialogAsync;
+        AppServices.Transfer.ApprovalHandler = r => r.Text is { } text ? ShowPhoneTextAsync(r, text) : ShowApprovalDialogAsync(r);
+        AppServices.Transfer.TextReceived += (from, text) => _ = AppServices.Ui.RunAsync(() => ShowTextAsync(from, text, null));
+        AppServices.Phones.PinHandler = (device, wrong) => AppServices.Ui.RunAsync(() =>
+            AskAsync($"{device} asks for a PIN", wrong ? "That PIN was wrong. Look at the other device and try again." : "Enter the PIN that is set in LocalSend on that device.", "PIN", "Continue"));
         AppServices.Hub.TransferStarted += () => NavigateTo("transfers");
         Nav.SelectedItem = Nav.MenuItems[0];
     }
@@ -53,16 +56,13 @@ public sealed partial class MainWindow : Window
         return null;     // Windows 10 without composition effects: plain themed background
     }
 
-    private bool _activatedOnce;
-    private void OnFirstActivated(object sender, WindowActivatedEventArgs e)
+    private async void Paste_Invoked(Microsoft.UI.Xaml.Input.KeyboardAccelerator sender, Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (e.WindowActivationState == WindowActivationState.Deactivated) return;      // also raised when the window is being hidden
-        IsShown = true;
-        if (_activatedOnce) return;
-        _activatedOnce = true;
-        UipiDragDropFix.Enable(Win32.Hwnd(this));
-        // XAML child windows can appear a moment later; apply once more.
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => UipiDragDropFix.Enable(Win32.Hwnd(this)));
+        if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox) return;      // an ordinary paste into a text field
+        args.Handled = true;
+        string problem = await ClipboardService.PasteAsync();
+        if (problem.Length > 0) AppServices.Hub.Message = problem;
+        NavigateTo("hub");
     }
 
     // ------------------------------------------------------------------------------------ navigation
@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
 
     public void NavigateTo(string tag)
     {
+        if (tag == "settings") { Nav.SelectedItem = Nav.SettingsItem; return; }
         var item = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == tag);
         if (item != null) Nav.SelectedItem = item;
     }
@@ -149,47 +150,88 @@ public sealed partial class MainWindow : Window
         _closeAllowed = true;
         App.Tray?.Dispose();
         App.Flyout?.Dispose();
+        App.Drop?.Dispose();
         Close();
         Application.Current.Exit();
     }
 
+    // ------------------------------------------------------------------------------------ small dialogs
+
+    /// <summary>One dialog at a time; brings the window up if it was hidden and hides it again afterwards.</summary>
+    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog, TransferJob? closeWith = null)
+    {
+        await _dialogGate.WaitAsync();
+        try
+        {
+            bool wasHidden = !IsShown;
+            ShowFromTray();
+            await EnsureLoadedAsync();
+            dialog.XamlRoot = Content.XamlRoot;
+            dialog.RequestedTheme = ((FrameworkElement)Content).RequestedTheme;
+            // If the sender gives up while the prompt is open, close it.
+            void OnJob(TransferJob j) { if (j.IsFinished) DispatcherQueue.TryEnqueue(() => dialog.Hide()); }
+            if (closeWith is { IsFinished: true }) return ContentDialogResult.None;
+            if (closeWith != null) closeWith.Updated += OnJob;
+            try { return await dialog.ShowAsync(); }
+            finally
+            {
+                if (closeWith != null) closeWith.Updated -= OnJob;
+                if (wasHidden) HideToTray();
+            }
+        }
+        finally { _dialogGate.Release(); }
+    }
+
+    /// <summary>Asks for one line of text; null when cancelled.</summary>
+    public async Task<string?> AskAsync(string title, string explanation, string placeholder, string button)
+    {
+        var box = new TextBox { PlaceholderText = placeholder };
+        var dialog = new ContentDialog
+        {
+            Title = title, PrimaryButtonText = button, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
+            Content = new StackPanel { Spacing = 12, MinWidth = 340, Children = { new TextBlock { Text = explanation, TextWrapping = TextWrapping.Wrap }, box } },
+        };
+        return await ShowDialogAsync(dialog) == ContentDialogResult.Primary ? box.Text.Trim() : null;
+    }
+
+    /// <summary>Shows a received text or link.</summary>
+    private async Task<bool> ShowTextAsync(string from, string text, TransferJob? job)
+    {
+        bool isLink = ShellActions.IsWebLink(text, out var link);
+        var dialog = new ContentDialog
+        {
+            Title = $"{from} sent you {(isLink ? "a link" : "a text")}", PrimaryButtonText = "Copy", CloseButtonText = "Close", DefaultButton = ContentDialogButton.Primary,
+            Content = new TextBox { Text = text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinWidth = 380, MaxHeight = 320 },
+        };
+        if (isLink) dialog.SecondaryButtonText = $"Open {(link.Host.Length > 28 ? "link" : link.Host)}";
+        var result = await ShowDialogAsync(dialog, job);
+        if (result == ContentDialogResult.Primary) ClipboardService.Copy(text);
+        if (result == ContentDialogResult.Secondary) ShellActions.OpenLink(link);
+        return true;
+    }
+
+    private Task<ApprovalResult> ShowPhoneTextAsync(IncomingTransferRequest r, string text) =>
+        AppServices.Ui.RunAsync(async () => { await ShowTextAsync(r.PeerName, text, r.Job); return new ApprovalResult(true); });
+
     // ------------------------------------------------------------------------------------ pairing / accept prompt
 
-    /// <summary>Called by the transfer engine (thread-pool thread) when another PC wants to send us something.</summary>
+    /// <summary>Called by the transfer engine (thread-pool thread) when another device wants to send us something.</summary>
     private Task<ApprovalResult> ShowApprovalDialogAsync(IncomingTransferRequest r) =>
         AppServices.Ui.RunAsync(async () =>
         {
-            await _dialogGate.WaitAsync();              // ContentDialog: only one may be open at a time
-            try
+            var remember = new CheckBox { Content = "Remember this device (don't ask me again)", Margin = new Thickness(0, 12, 0, 0) };
+            bool wasHidden = !IsShown;
+            var dialog = new ContentDialog
             {
-                bool wasHidden = !IsShown;
-                ShowFromTray();
-                await EnsureLoadedAsync();
-
-                var remember = new CheckBox { Content = "Remember this device (don't ask me again)", Margin = new Thickness(0, 12, 0, 0) };
-                var dialog = new ContentDialog
-                {
-                    XamlRoot = Content.XamlRoot,
-                    Title = $"{r.PeerName} wants to send you files",
-                    PrimaryButtonText = "Accept",
-                    CloseButtonText = "Decline",
-                    DefaultButton = ContentDialogButton.Close,       // Enter must NOT accept by accident
-                    Content = BuildApprovalContent(r, remember),
-                    RequestedTheme = ((FrameworkElement)Content).RequestedTheme,
-                };
-
-                // If the sender gives up while the prompt is open, close it.
-                void OnJob(TransferJob j) { if (j.IsFinished) DispatcherQueue.TryEnqueue(() => dialog.Hide()); }
-                r.Job.Updated += OnJob;
-                try
-                {
-                    var result = await dialog.ShowAsync();
-                    if (wasHidden) { HideToTray(); if (result == ContentDialogResult.Primary) App.Flyout?.Show(); }   // progress in the small panel
-                    return new ApprovalResult(result == ContentDialogResult.Primary, remember.IsChecked == true);
-                }
-                finally { r.Job.Updated -= OnJob; }
-            }
-            finally { _dialogGate.Release(); }
+                Title = $"{r.PeerName} wants to send you files",
+                PrimaryButtonText = "Accept",
+                CloseButtonText = "Decline",
+                DefaultButton = ContentDialogButton.Close,       // Enter must NOT accept by accident
+                Content = BuildApprovalContent(r, remember),
+            };
+            bool accepted = await ShowDialogAsync(dialog, r.Job) == ContentDialogResult.Primary;
+            if (accepted && wasHidden) App.Flyout?.Show();       // progress in the small panel
+            return new ApprovalResult(accepted, accepted && r.CanRemember && remember.IsChecked == true);
         });
 
     private static UIElement BuildApprovalContent(IncomingTransferRequest r, CheckBox remember)
@@ -215,6 +257,20 @@ public sealed partial class MainWindow : Window
             Opacity = 0.7,
             TextWrapping = TextWrapping.Wrap,
         });
+
+        if (r.Kind == PeerKind.LocalSend)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"Accept only if you know who is sending right now: LocalSend shows no confirmation code, and anybody on this network can call their device \"{r.PeerName}\"." +
+                       (AppServices.Settings.Current.MarkReceived ? " Windows checks received programs before they start." : ""),
+                TextWrapping = TextWrapping.Wrap,
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Opacity = 0.8,
+            });
+            if (r.CanRemember) panel.Children.Add(remember);     // only if the device proved its identity with a certificate
+            return panel;
+        }
 
         // The 6-digit pairing code: both PCs derive it from both certificates, so a mismatch reveals a man-in-the-middle.
         var codeCard = new Border

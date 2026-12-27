@@ -30,12 +30,17 @@
       <SDLCheck>true</SDLCheck>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <ControlFlowGuard>Guard</ControlFlowGuard>
+      <BufferSecurityCheck>true</BufferSecurityCheck>
+      <TreatWarningAsError>false</TreatWarningAsError>
       <!-- Static C runtime: the other PC needs no Visual C++ redistributable. -->
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <PreprocessorDefinitions>NDEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <DataExecutionPrevention>true</DataExecutionPrevention>
+      <CETCompat Condition="'$(Platform)'=='x64'">true</CETCompat>
       <ModuleDefinitionFile>ShellExt.def</ModuleDefinitionFile>
       <AdditionalDependencies>ole32.lib;shell32.lib;user32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>false</GenerateDebugInformation>

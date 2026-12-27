@@ -2,26 +2,33 @@
 
 ## Processes
 
-One executable, two roles:
+One executable, three roles:
 
-| Role | Command line | Purpose |
-|---|---|---|
-| UI | `AirBridge.exe` | The WinUI app. Single instance (`Global\AirBridgeLAN.SingleInstance` mutex). |
-| Watchdog | `AirBridge.exe --watchdog <pid>` | Headless. Started when Transfer Mode is activated; waits for the UI process to exit and, if Transfer Mode is still applied, reverts it. Killed by the UI only after a clean revert. |
+| Role | Command line | Rights | Purpose |
+|---|---|---|---|
+| App | `AirBridge.exe` | the user's normal rights (`asInvoker`) | User interface, all network parsing, files. Single instance (`Global\AirBridgeLAN.SingleInstance` mutex). |
+| Helper | `AirBridge.exe --helper <pipe> <app pid>` | administrator, through UAC | Changes and restores adapter, profile and firewall. Lives only while Transfer Mode is on (or for one menu change). |
+| Autostart | `AirBridge.exe --autostart on\|off` | normal | Used by Setup, sets the `HKCU` Run entry and exits. |
 
-Both are elevated (`requireAdministrator`).
+### App and helper
+
+* The helper creates a named pipe with a random name (`FirstPipeInstance`, one instance). Its ACL admits administrators, SYSTEM and the user of the app; network logons are denied.
+* The helper serves only the process whose id was given, checks that this process is the same exe, and compares the pipe client's process id. The app compares the server's process id with the process it started.
+* Messages are single-line JSON (`HelperProtocol.cs`), at most 64 KB towards the helper. Requests: `activate`, `revert`, `recover`, `menu`, `legacy`, `legacy-delete`, `exit`. Options are validated again in the helper. There is no way to pass a command, path or script.
+* The pipe closing or the app process ending is the signal to restore; the helper is its own watchdog. What it logs after the app is gone goes to `last-session.json`, which the app copies into its log at the next start.
+* UAC is not a security boundary against malware that already runs as the same user. The split is there so that a flaw in code handling network data does not run as administrator.
 
 ## Recovery file
 
-`%ProgramData%\AirBridgeLAN\recovery.json` (directory ACL: Administrators + SYSTEM).
+`%ProgramData%\AirBridge\recovery.json`. Administrators and SYSTEM may write; users may read, so that the app can see without a prompt that something is left to restore. Because any user can create folders in `%ProgramData%`, the helper uses an existing folder only if an administrator or SYSTEM owns it and it is not a link.
 
 | Phase | Meaning |
 |---|---|
-| `Applying` | Written before the first change. A crash here is rolled back at the next start. |
+| `Applying` | Written before the first change. |
 | `Active` | All changes applied. |
-| `RevertFailed` | A revert finished only partly; retried at the next start; the UI shows the failure. |
+| `RevertFailed` | A revert finished only partly; offered again at the next start. |
 
-The file is removed only after a fully successful revert. It contains the adapter snapshot (DHCP/static, addresses, gateway, DNS, category), the names of the firewall rules that were created, `OwnerPid` and the owner's process start time. A cross-process file lock (`netstate.lock`) serialises the UI and watchdog so they never apply and revert at the same time.
+It is removed only after a fully successful revert. A file lock (`netstate.lock`) serialises helpers. Only firewall rules of our group, or with our name prefix, are ever deleted.
 
 ## Revert ordering
 
@@ -44,16 +51,27 @@ Every 2 s, on each Up IPv4 interface, a JSON announcement (magic `ABLAN1`) is se
 * Resume: the `accept` message carries the bitmaps of chunks the receiver already has; the sender skips those.
 * Pairing code: `SHA-256(sorted(fingerprintA, fingerprintB) | senderNonce | receiverNonce) mod 10^6`, shown on both PCs. An active man in the middle would produce different codes on the two sides.
 
+## Phones: LocalSend protocol v2 (TCP and UDP, default 53317)
+
+Own implementation from the published protocol description, in `src/AirBridge.Core/LocalSend`.
+
+* **Discovery**: multicast `224.0.0.167` on the chosen adapter, three announcements at start, then one every 10 s; others answer with `POST /register`. Devices disappear after 35 s. Devices that announce plain HTTP are ignored.
+* **Server**: HTTPS only, bound to the chosen adapter's address, with the device certificate. A client certificate is requested but optional; "remember" is offered only if one was presented and matches the claimed fingerprint. `HttpConnection.cs` is a small HTTP/1.1 reader with fixed limits (header 16 KB, list 32 MB, body exactly the announced size, 40 connections, time-outs) and refuses ambiguous framing.
+* **Client**: accepts exactly the certificate whose SHA-256 the device announced, uses no proxy and follows no redirect.
+* Files are written as `name.abpart`, checked for their exact size (and SHA-256 if the sender gives one), then renamed. Names are repaired (`SafePath.Clean`) and then pass the same validation as PC-to-PC names.
+* A PIN is compared in constant time; five wrong ones lock that address out until Transfer Mode restarts.
+
 ### Hostile-input handling
 
 Relative paths are validated by `SafePath.Resolve`: no `..`, absolute or drive paths, reserved device names (CON, NUL, ...), trailing dots/spaces, invalid characters, or `.abpart` / `.abstate` suffixes. The manifest has file-count and size caps, pre-authentication connections are limited (16) with a 10 s timeout, and tokens are compared in constant time.
 
 ## Audit database
 
-`audit.db` is SQLCipher-encrypted with a random 32-byte key stored DPAPI-wrapped (LocalMachine scope) in `audit.key`. One `activity` table (category, title, detail, before/after, peer name/IP/MAC, transfer fields, hash status, timestamps) and a `peers` table (with the trusted flag). Writes are batched on a background thread. CSV export prefixes cells that start with `=`, `+`, `-`, `@` so spreadsheets do not execute them.
+`activity.db` in `%LOCALAPPDATA%\AirBridge` is encrypted (SQLite3 Multiple Ciphers) with a random 32-byte key that is stored DPAPI-wrapped for the current user in `activity.key`. "Import" reads the SQLCipher database of 1.0/1.1. One `activity` table (category, title, detail, before/after, peer name/IP/MAC, transfer fields, hash status, timestamps) and a `peers` table (with the trusted flag). Writes are batched on a background thread. CSV export prefixes cells that start with `=`, `+`, `-`, `@` so spreadsheets do not execute them.
 
 ## UI notes
 
 * The theme is applied by setting `RequestedTheme` on the root element. `ElementTheme.Default` follows Windows live; `ThemeService` also re-colours the caption buttons on `ActualThemeChanged`.
-* File and folder dialogs use WinForms common dialogs, because WinRT pickers are unreliable in an elevated process.
+* File and folder dialogs are the classic Win32 ones, called directly.
+* Received web links open only if they are http or https. Received files are opened through explorer.exe, so SmartScreen sees them.
 * Views coalesce progress updates (about 4 per second) so thousands of chunk events do not flood the UI thread.

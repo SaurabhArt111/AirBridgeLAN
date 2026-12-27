@@ -33,11 +33,11 @@ if not exist "%PROJ%" (
     exit /b 1
 )
 
-rem ---- find Visual Studio's MSBuild (the XAML compiler needs Visual Studio's C++ tools)
+rem ---- find Visual Studio's MSBuild (.NET 10 needs Visual Studio 2026 = 18.x; the XAML compiler needs its C++ tools)
 set "PF86=%ProgramFiles(x86)%"
 set "VSWHERE=%PF86%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VSPATH="
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "[18.0,)" -requires Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
 if not defined VSPATH goto no_vs
 set "MSBUILD=%VSPATH%\MSBuild\Current\Bin\MSBuild.exe"
 if not exist "%MSBUILD%" goto no_vs
@@ -48,6 +48,17 @@ if exist "%PUB%" rmdir /s /q "%PUB%"
 "%MSBUILD%" "%PROJ%" /restore /nologo /v:minimal /t:Publish /p:Configuration=Release /p:Platform=%PLAT% /p:RuntimeIdentifier=%RID% /p:SelfContained=true "/p:PublishDir=%PUB%"
 if errorlevel 1 goto publish_failed
 if not exist "%PUB%\AirBridge.exe" goto publish_failed
+
+rem     Windows ML / DirectML come with every self-contained Windows App SDK app. AirBridge uses no AI: leave them out (about 40 MB).
+for %%f in (onnxruntime.dll onnxruntime_providers_shared.dll DirectML.dll Microsoft.Windows.AI.MachineLearning.dll) do if exist "%PUB%\%%f" del /q "%PUB%\%%f"
+
+rem     The app is English only; WinUI brings its built-in texts in about 80 other languages.
+for /d %%d in ("%PUB%\*-*") do if /i not "%%~nxd"=="en-us" if exist "%%d\Microsoft.ui.xaml.dll.mui" rmdir /s /q "%%d"
+
+rem     Which .NET is inside? This installer carries its own copy, so it is only as up to date as the SDK on this PC.
+set "NETVER=unknown"
+for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Item '%PUB%\coreclr.dll').VersionInfo.ProductVersion.Split('+')[0]"`) do set "NETVER=%%v"
+echo       .NET runtime in this build: %NETVER%   (update monthly: winget upgrade Microsoft.DotNet.SDK.10)
 
 set "FILES=?"
 for /f %%c in ('dir /s /b /a-d "%PUB%" ^| find /c /v ""') do set "FILES=%%c"
@@ -66,6 +77,12 @@ goto menu_done
 :menu_failed
 echo       [WARNING] The menu DLL did not build, so "Send with AirBridge" will be missing. Everything else is fine.
 :menu_done
+
+rem ---- code signing (optional): set AIRBRIDGE_SIGN to the thumbprint of your code-signing certificate before running this file
+if not defined AIRBRIDGE_SIGN goto app_signed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Sign-Files.ps1" -Thumbprint "%AIRBRIDGE_SIGN%" -Files "%PUB%\AirBridge.exe","%PUB%\AirBridge.dll","%PUB%\AirBridge.Core.dll","%PUB%\AirBridge.ShellExt.dll"
+if errorlevel 1 goto sign_failed
+:app_signed
 
 rem ---- 3. zip
 echo [3/5] Making the zip ...
@@ -88,16 +105,27 @@ if not defined ISCC goto no_inno
 echo [5/5] Building the single-file installer ...
 "%ISCC%" /Q "/DSourceDir=%PUB%" "/DOutDir=%DIST%" "/DArch=%PLAT%" "/DArchAllowed=%ARCHALLOWED%" "%~dp0installer\AirBridge.iss"
 if errorlevel 1 goto inno_failed
+if not defined AIRBRIDGE_SIGN goto setup_signed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Sign-Files.ps1" -Thumbprint "%AIRBRIDGE_SIGN%" -Files "%DIST%\AirBridgeLAN-Setup-%PLAT%.exe"
+if errorlevel 1 goto sign_failed
+:setup_signed
+powershell -NoProfile -Command "Get-FileHash '%DIST%\AirBridgeLAN-Setup-%PLAT%.exe','%ZIP%' -Algorithm SHA256 | ForEach-Object { $_.Hash.ToLower() + '  ' + (Split-Path $_.Path -Leaf) } | Set-Content '%DIST%\SHA256SUMS-%PLAT%.txt'"
+rem     The website offers this file for download: put it next to the page, ready to upload.
+if not exist "%~dp0website\download" mkdir "%~dp0website\download"
+copy /y "%DIST%\AirBridgeLAN-Setup-%PLAT%.exe" "%~dp0website\download\" >nul
+copy /y "%DIST%\SHA256SUMS-%PLAT%.txt" "%~dp0website\download\" >nul
 
 echo.
 echo  ================================================
 echo    DONE
 echo      Installer: %DIST%\AirBridgeLAN-Setup-%PLAT%.exe
 echo      Zip:       %ZIP%
+echo      Checksums: %DIST%\SHA256SUMS-%PLAT%.txt
+echo      Website:   %~dp0website   (setup file included, ready to upload)
 echo.
 echo    On the OTHER PC: copy the Setup .exe over (USB stick or cable),
 echo    run it, accept the UAC prompt. Nothing else needs to be installed there.
-echo    The file is not code-signed, so Windows SmartScreen may say "Windows protected
+echo    Unless you signed it (AIRBRIDGE_SIGN), the file is not code-signed, so Windows SmartScreen may say "Windows protected
 echo    your PC": click "More info" and then "Run anyway".
 echo  ================================================
 start "" explorer "%DIST%"
@@ -113,8 +141,14 @@ if exist "%LocalAppData%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LocalAppData
 goto :eof
 
 :no_vs
-echo [ERROR] Visual Studio with the .NET and C++ workloads was not found.
+echo [ERROR] Visual Studio 2026 with the .NET and C++ workloads was not found.
 echo         Run Setup-AirBridge.bat first, then run this file again.
+pause
+exit /b 1
+
+:sign_failed
+echo.
+echo [ERROR] Signing failed. Check the thumbprint in AIRBRIDGE_SIGN, or clear it to build without a signature.
 pause
 exit /b 1
 

@@ -1,37 +1,63 @@
+using System.Security;
 using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace AirBridge.Core.Infrastructure;
 
-/// <summary>All on-disk locations used by AirBridge LAN. Lives in %ProgramData% so that the
-/// elevated app, the watchdog process and startup recovery always see the same files.</summary>
+/// <summary>
+/// All on-disk locations.
+///   %LOCALAPPDATA%\AirBridge     settings, activity log, device identity: owned and readable by this Windows user only
+///   %ProgramData%\AirBridge      recovery state: written by the elevated helper only, readable by users (it is replayed with admin rights)
+/// </summary>
 public static class AppPaths
 {
-    public static string DataDir { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AirBridgeLAN");
+    public static string UserDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AirBridge");
+    public static string MachineDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AirBridge");
 
-    public static string RecoveryFile => Path.Combine(DataDir, "recovery.json");
-    public static string StateLockFile => Path.Combine(DataDir, "netstate.lock");
-    public static string DatabaseFile => Path.Combine(DataDir, "audit.db");
-    public static string DatabaseKeyFile => Path.Combine(DataDir, "audit.key");
-    public static string CertificateFile => Path.Combine(DataDir, "device.pfx.dpapi");
-    public static string SettingsFile => Path.Combine(DataDir, "settings.json");
+    /// <summary>Data folder of AirBridge 1.0 and 1.1 (administrators only). Read once by the helper for "Import".</summary>
+    public static string LegacyDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AirBridgeLAN");
+
+    public static string RecoveryFile => Path.Combine(MachineDir, "recovery.json");
+    public static string StateLockFile => Path.Combine(MachineDir, "netstate.lock");
+    /// <summary>What the helper did after the app was gone; the app copies it into its log at the next start.</summary>
+    public static string HelperReportFile => Path.Combine(MachineDir, "last-session.json");
+
+    public static string DatabaseFile => Path.Combine(UserDir, "activity.db");
+    public static string DatabaseKeyFile => Path.Combine(UserDir, "activity.key");
+    public static string CertificateFile => Path.Combine(UserDir, "device.pfx.dpapi");
+    public static string SettingsFile => Path.Combine(UserDir, "settings.json");
+    /// <summary>Text and screenshots pasted for sending. Emptied after a day.</summary>
+    public static string OutboxDir => Path.Combine(UserDir, "outbox");
 
     public static string DefaultDownloadDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "AirBridge");
 
-    public static void EnsureCreated()
+    /// <summary>The user profile already restricts this folder to the user, SYSTEM and administrators.</summary>
+    public static void EnsureUserDir() => Directory.CreateDirectory(UserDir);
+
+    /// <summary>
+    /// Elevated helper only. Any user can create folders in %ProgramData%, so an existing folder is used only if an administrator
+    /// or SYSTEM owns it and it is not a link; otherwise someone could plant a recovery file that is later applied with admin rights.
+    /// </summary>
+    public static void EnsureMachineDir()
     {
-        bool existed = Directory.Exists(DataDir);
-        Directory.CreateDirectory(DataDir);
-        if (existed || !OperatingSystem.IsWindows()) return;
-        try
-        {
-            // Administrators + SYSTEM only: a standard user must not be able to edit recovery.json
-            // (it is replayed with admin rights) or read the DB key.
-            var sec = new DirectorySecurity();
-            sec.SetSecurityDescriptorSddlForm("D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)");
-            new DirectoryInfo(DataDir).SetAccessControl(sec);
-        }
-        catch { /* best effort - never block start-up on ACL hardening */ }
+        if (!OperatingSystem.IsWindows()) { Directory.CreateDirectory(MachineDir); return; }
+
+        var acl = new DirectorySecurity();
+        acl.SetSecurityDescriptorSddlForm("O:BAG:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)");
+        var dir = new DirectoryInfo(MachineDir);
+        if (!dir.Exists) dir.Create(acl);
+        dir.Refresh();
+        if (!IsAdminOwned(dir))
+            throw new SecurityException($"The folder {MachineDir} was not created by an administrator. Delete it, then start Transfer Mode again.");
+        dir.SetAccessControl(acl);
+    }
+
+    internal static bool IsAdminOwned(DirectoryInfo dir)
+    {
+        if (!dir.Exists || (dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+        if (!OperatingSystem.IsWindows()) return true;
+        return dir.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner &&
+               (owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || owner.IsWellKnown(WellKnownSidType.LocalSystemSid));
     }
 }

@@ -44,6 +44,7 @@ public sealed class QuickFlyout
             p.IsResizable = false; p.IsMaximizable = false; p.IsMinimizable = false; p.IsAlwaysOnTop = true;
             p.SetBorderAndTitleBar(true, false);
         }
+        Win32.SetIcon(_appWindow);
         try { _appWindow.IsShownInSwitchers = false; } catch { /* cosmetic */ }
         int round = 2;
         DwmSetWindowAttribute(_hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));     // ignored on Windows 10
@@ -101,7 +102,10 @@ public sealed class QuickFlyout
         var area = DisplayArea.GetFromPoint(_anchor, DisplayAreaFallback.Nearest).WorkArea;
         double scale = GetDpiForWindow(_hwnd) / 96.0;
         int margin = (int)(MarginDip * scale), w = (int)(WidthDip * scale);
-        int h = (int)(Math.Max(MinHeightDip, _panel.ContentHeight) * scale) + 2;
+        // The window is a little larger than what it shows (invisible border): without this the last line is cut off.
+        int frameW = Math.Max(0, _appWindow.Size.Width - _appWindow.ClientSize.Width), frameH = Math.Max(0, _appWindow.Size.Height - _appWindow.ClientSize.Height);
+        w += frameW;
+        int h = (int)Math.Ceiling(Math.Max(MinHeightDip, _panel.ContentHeight) * scale) + frameH + 1;
         h = Math.Min(h, area.Height - 2 * margin);
         _appWindow.MoveAndResize(new RectInt32(area.X + area.Width - w - margin, area.Y + area.Height - h - margin, w, h));
     }

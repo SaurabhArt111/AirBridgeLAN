@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>AirBridge.App</RootNamespace>
     <AssemblyName>AirBridge</AssemblyName>
@@ -22,12 +22,19 @@
 
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <LangVersion>12</LangVersion>
-    <!-- We provide our own Main() (Program.cs) so the same exe can also run as the watchdog revert helper (watchdog switch, see Program.cs). -->
+    <LangVersion>14</LangVersion>
+    <!-- We provide our own Main() (Program.cs) so the same exe can also run as the elevated helper (see Program.cs). -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- No code injection through environment variables: matters because the same exe also runs elevated. -->
+    <StartupHookSupport>false</StartupHookSupport>
+    <!-- Not used: Windows ML ships DirectML with every self-contained app unless told otherwise. -->
+    <WinMLCopyDirectML>false</WinMLCopyDirectML>
+    <!-- Report packages with known vulnerabilities at every restore, including indirect ones. -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
     <PublishReadyToRun>false</PublishReadyToRun>
     <PublishTrimmed>false</PublishTrimmed>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <ApplicationIcon>Assets\AirBridge.ico</ApplicationIcon>
     <!-- Publish output: English only, no symbol files. ReadyToRun is off: it needs an extra download and gains little here. -->
     <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
@@ -46,15 +53,15 @@
     <Using Include="AirBridge.Core.Network" />
     <Using Include="AirBridge.Core.Discovery" />
     <Using Include="AirBridge.Core.Transfer" />
+    <Using Include="AirBridge.Core.LocalSend" />
     <Using Include="CommunityToolkit.Mvvm.ComponentModel" />
     <Using Include="CommunityToolkit.Mvvm.Input" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="8.0.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>
 
   <ItemGroup>

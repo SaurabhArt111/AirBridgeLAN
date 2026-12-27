@@ -1,24 +1,26 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <RootNamespace>AirBridge.Core</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <LangVersion>12</LangVersion>
+    <LangVersion>14</LangVersion>
     <Platforms>AnyCPU;x64;ARM64</Platforms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- WMI/CIM: adapter configuration, network category -->
     <PackageReference Include="Microsoft.Management.Infrastructure" Version="3.0.0" />
-    <!-- Encrypted audit database (SQLCipher build of SQLite) -->
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.11" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.10" />
+    <!-- Encrypted audit database (SQLite3 Multiple Ciphers; the SQLCipher bundle used until 1.1 is no longer maintained) -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.8.0" />
     <!-- DPAPI: protects the DB key and the device certificate at rest -->
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +32,7 @@
     <Using Include="AirBridge.Core.Network" />
     <Using Include="AirBridge.Core.Discovery" />
     <Using Include="AirBridge.Core.Transfer" />
+    <Using Include="AirBridge.Core.LocalSend" />
   </ItemGroup>
 
 </Project>

@@ -16,7 +16,7 @@
 
 #define AppName "AirBridge LAN"
 #define AppExe  "AirBridge.exe"
-#define AppVer  "1.1.0"
+#define AppVer  "1.2.0"
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #define Integration "-NoProfile -ExecutionPolicy Bypass -File """"{app}\AirBridge-Integration.ps1"""" -Action "
 
@@ -43,27 +43,42 @@ CloseApplications=yes
 ; Explorer may have the menu DLL loaded: never offer to close Explorer for that.
 CloseApplicationsFilter=*.exe
 RestartApplications=no
+; The only per-user item is the optional start-with-Windows entry, which the app sets as the original user (see [Run]).
+UsedUserAreasWarning=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "contextmenu"; Description: "Add ""Send with &AirBridge"" to the right-click menu of files and folders"; GroupDescription: "Quick sending:"
-Name: "autostart"; Description: "&Start with Windows, hidden in the notification area (Transfer Mode stays off)"; GroupDescription: "Quick sending:"; Flags: unchecked
+Name: "autostart"; Description: "&Start with Windows, hidden in the notification area (normal rights; Transfer Mode stays off)"; GroupDescription: "Quick sending:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "AirBridge.ShellExt.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\AirBridge.ShellExt.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete skipifsourcedoesntexist
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "AirBridgeLAN.App"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "AirBridgeLAN.App"; Tasks: desktopicon
 
 [Run]
 Filename: "{#PS}"; Parameters: "{#Integration}InstallMenu"; Flags: runhidden waituntilterminated; StatusMsg: "Adding the right-click menu entry..."; Tasks: contextmenu
 Filename: "{#PS}"; Parameters: "{#Integration}RemoveMenu"; Flags: runhidden waituntilterminated; Tasks: not contextmenu
-Filename: "{#PS}"; Parameters: "{#Integration}EnableAutoStart"; Flags: runhidden waituntilterminated; StatusMsg: "Setting up start with Windows..."; Tasks: autostart
-Filename: "{#PS}"; Parameters: "{#Integration}DisableAutoStart"; Flags: runhidden waituntilterminated; Tasks: not autostart
-; shellexec so Windows shows the normal UAC prompt (the app requires administrator rights)
-Filename: "{app}\{#AppExe}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent shellexec
+; Version 1.1 started itself through an elevated scheduled task: always remove that.
+Filename: "{#PS}"; Parameters: "{#Integration}RemoveOldAutoStart"; Flags: runhidden waituntilterminated
+; For the signed-in user, with that user's rights - not for the administrator who may have typed a password for Setup.
+Filename: "{app}\{#AppExe}"; Parameters: "--autostart on"; Flags: runasoriginaluser waituntilterminated; Tasks: autostart
+; "postinstall" programs start with the user's normal rights, not with Setup's.
+Filename: "{app}\{#AppExe}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+; Libraries of 1.1 that 1.2 no longer uses. The database one is not maintained any more, so do not leave it lying around.
+Type: files; Name: "{app}\e_sqlcipher.dll"
+Type: files; Name: "{app}\SQLitePCLRaw.batteries_v2.dll"
+Type: files; Name: "{app}\SQLitePCLRaw.provider.e_sqlcipher.dll"
+Type: files; Name: "{app}\Microsoft.Win32.SystemEvents.dll"
+
+[Registry]
+; Only removes the entry on uninstall; it is created by the app for the user who wants it.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "AirBridge LAN"; ValueType: none; Flags: uninsdeletevalue
 
 [UninstallRun]
 Filename: "{#PS}"; Parameters: "{#Integration}RemoveAll"; Flags: runhidden waituntilterminated; RunOnceId: "AirBridgeIntegration"

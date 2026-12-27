@@ -12,7 +12,7 @@ namespace AirBridge.Core.Network;
 /// The recovery file is written BEFORE the first change and removed only after a fully successful revert,
 /// so a crash, kill or power loss at any point leaves enough information to restore the machine.
 /// </summary>
-public sealed class NetworkStateManager
+public sealed class NetworkStateManager : INetworkState
 {
     private const string CimV2 = @"root\cimv2";
     private const string CimStd = @"root\StandardCimv2";
@@ -21,7 +21,7 @@ public sealed class NetworkStateManager
     // already uses it (hotspot, VPN, other NIC) we fall through to the next.
     private static readonly string[] CandidateBases = { "192.168.137", "192.168.173", "10.137.137", "172.28.137", "192.168.211" };
 
-    private readonly AuditDatabase _audit;
+    private readonly IAuditSink _audit;
     private readonly FirewallService _firewall;
     private readonly RecoveryStore _store;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -31,7 +31,7 @@ public sealed class NetworkStateManager
     public TransferModeState State { get; private set; } = TransferModeState.Default;
     public event Action<TransferModeState>? StateChanged;
 
-    public NetworkStateManager(AuditDatabase audit, FirewallService firewall, RecoveryStore store)
+    public NetworkStateManager(IAuditSink audit, FirewallService firewall, RecoveryStore store)
     {
         _audit = audit; _firewall = firewall; _store = store;
     }
@@ -50,7 +50,10 @@ public sealed class NetworkStateManager
 
     // ===================================================================== adapters
 
-    public IReadOnlyList<AdapterCandidate> DetectCandidates() =>
+    public IReadOnlyList<AdapterCandidate> DetectCandidates() => Detect();
+
+    /// <summary>Reads only, so the unelevated app uses it too.</summary>
+    public static IReadOnlyList<AdapterCandidate> Detect() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up && LinkInfo.IsUsableType(n) &&
                         n.NetworkInterfaceType != NetworkInterfaceType.Loopback && n.Supports(NetworkInterfaceComponent.IPv4))
@@ -170,11 +173,11 @@ public sealed class NetworkStateManager
         var live = NetworkInterface.GetAllNetworkInterfaces().First(n => n.Id == nic.Id);
         var ua = live.GetIPProperties().UnicastAddresses.First(u => u.Address.ToString() == ipText);
         string subnetForFw = $"{IPv4Util.Network(ua.Address, ua.IPv4Mask)}/{ua.IPv4Mask}";
-        var rules = _firewall.CreateRules(opt.TransferPort, opt.DiscoveryPort, new[] { subnetForFw });
+        var rules = _firewall.CreateRules(opt.TransferPort, opt.DiscoveryPort, opt.LocalSendPort, new[] { subnetForFw });
         state.CreatedFirewallRules.AddRange(rules);
         _store.Save(state);
         Audit("FirewallRulesCreated",
-            $"Allowed inbound TCP {opt.TransferPort} + UDP {opt.DiscoveryPort} from {IPv4Util.Cidr(ua.Address, ua.IPv4Mask)} only, for this app only.",
+            $"Allowed inbound TCP {opt.TransferPort} + UDP {opt.DiscoveryPort}{(opt.LocalSendPort is { } ls ? $" + TCP/UDP {ls} (phones)" : "")} from {IPv4Util.Cidr(ua.Address, ua.IPv4Mask)} only, for this app only.",
             "OK", "No AirBridge rules", string.Join("; ", rules));
 
         return new ActivationResult
@@ -319,31 +322,9 @@ public sealed class NetworkStateManager
         finally { _gate.Release(); }
     }
 
-    /// <summary>Startup/watchdog entry point. Returns true when a dirty state was found and restored.</summary>
-    public async Task<bool> RecoverIfDirtyAsync()
-    {
-        var state = _store.Load();
-        if (state == null) return false;
-        // A live process owns this state -> not our business (e.g. watchdog woke up too early).
-        if (state.OwnerPid != Environment.ProcessId && IsAlive(state.OwnerPid, state.StartedUtc)) return false;
-
-        Audit("CrashRecovery", $"Previous session ended while Transfer Mode was '{state.Phase}'. Restoring network defaults.", "Warning");
-        await RevertAsync("crash / power-loss recovery").ConfigureAwait(false);
-        return true;
-    }
-
-    private static bool IsAlive(int pid, DateTime startedUtc)
-    {
-        try
-        {
-            using var p = System.Diagnostics.Process.GetProcessById(pid);
-            return !p.HasExited && p.StartTime.ToUniversalTime() <= startedUtc.AddMinutes(1);   // guards against PID reuse
-        }
-        catch { return false; }
-    }
-
     private async Task RevertCoreAsync(RecoveryState state, string reason)
     {
+        Current = state;
         SetState(TransferModeState.Reverting);
         var errors = new List<string>();
         await Task.Run(() =>
@@ -400,7 +381,7 @@ public sealed class NetworkStateManager
         }
         else
         {
-            // Keep the file: the next start (or the watchdog) will try again.
+            // Keep the file: the next start will try again.
             state.Phase = "RevertFailed";
             _store.Save(state);
             Audit("RevertIncomplete", "Some changes could not be reverted: " + string.Join(" | ", errors), "Error");

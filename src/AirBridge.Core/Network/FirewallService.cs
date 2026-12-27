@@ -48,8 +48,8 @@ public sealed class FirewallService
         return snap;
     }
 
-    /// <summary>Allow inbound TCP (transfer) and UDP (discovery) - only from the given subnets, only to this exe.</summary>
-    public List<string> CreateRules(int transferPort, int discoveryPort, IEnumerable<string> remoteSubnets)
+    /// <summary>Allow inbound TCP (transfer) and UDP (discovery), plus the phone port if wanted - only from the given subnets, only to this exe.</summary>
+    public List<string> CreateRules(int transferPort, int discoveryPort, int? localSendPort, IEnumerable<string> remoteSubnets)
     {
         string remote = string.Join(",", remoteSubnets);
         dynamic policy = NewPolicy();
@@ -76,6 +76,11 @@ public sealed class FirewallService
 
         Add(TcpRuleName(transferPort), ProtoTcp, transferPort, "Temporary: AirBridge LAN file transfer. Removed when Transfer Mode stops.");
         Add(UdpRuleName(discoveryPort), ProtoUdp, discoveryPort, "Temporary: AirBridge LAN peer discovery. Removed when Transfer Mode stops.");
+        if (localSendPort is { } phones)
+        {
+            Add(TcpRuleName(phones), ProtoTcp, phones, "Temporary: files from phones and other LocalSend devices. Removed when Transfer Mode stops.");
+            Add(UdpRuleName(phones), ProtoUdp, phones, "Temporary: finding phones and other LocalSend devices. Removed when Transfer Mode stops.");
+        }
         return created;
     }
 
@@ -94,7 +99,8 @@ public sealed class FirewallService
                 try
                 {
                     string n = (string)rule.Name;
-                    if (((string?)rule.Grouping ?? "") == Group || knownNames.Contains(n, StringComparer.OrdinalIgnoreCase))
+                    // Never touch a rule that is not ours, whatever a (damaged) recovery file says.
+                    if (((string?)rule.Grouping ?? "") == Group || n.StartsWith("AirBridge LAN - ", StringComparison.OrdinalIgnoreCase) && knownNames.Contains(n, StringComparer.OrdinalIgnoreCase))
                         present[n] = present.GetValueOrDefault(n) + 1;
                 }
                 catch { }
