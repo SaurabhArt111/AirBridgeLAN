@@ -30,7 +30,7 @@ goto admin_ok
 
 :elevate
 echo [1/6] Asking for administrator rights...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs -Wait"
 exit /b
 
 :admin_ok
@@ -77,6 +77,7 @@ rem ---------------------------------------------------------------
 :vs_step
 set "PF86=%ProgramFiles(x86)%"
 set "VSWHERE=%PF86%\Microsoft Visual Studio\Installer\vswhere.exe"
+set "VS_RANGE=[18.0,)"
 set "VSSETUP=%PF86%\Microsoft Visual Studio\Installer\setup.exe"
 
 set "REQ=Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Workload.NativeDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
@@ -88,7 +89,7 @@ call :find_vs
 if defined VSPATH goto vs_ready
 
 set "ANYVS="
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -version [18.0,^) -property installationPath`) do set "ANYVS=%%i"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "%VS_RANGE%" -property installationPath`) do set "ANYVS=%%i"
 if defined ANYVS goto vs_modify
 goto vs_install
 
@@ -183,7 +184,7 @@ goto :eof
 :find_vs
 set "VSPATH="
 if not exist "%VSWHERE%" goto :eof
-for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -version [18.0,^) -requires %REQ% -property installationPath`) do set "VSPATH=%%i"
+for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "%VS_RANGE%" -requires %REQ% -property installationPath`) do set "VSPATH=%%i"
 goto :eof
 
 :need_vs_closed
