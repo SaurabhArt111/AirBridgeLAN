@@ -29,8 +29,8 @@ public static class LegacyImport
             var c = store.Current;
             c.DeviceId = s.DeviceId; c.Theme = s.Theme; c.DownloadFolder = s.DownloadFolder; c.AutoRevertMinutes = s.AutoRevertMinutes;
             c.TransferPort = s.TransferPort; c.DiscoveryPort = s.DiscoveryPort; c.ParallelStreams = s.ParallelStreams; c.AutoTuneStreams = s.AutoTuneStreams;
-            c.ChunkSizeMiB = s.ChunkSizeMiB; c.CloseToTray = s.CloseToTray; c.AutoStartOnShellSend = s.AutoStartOnShellSend;
-            c.AutoAcceptTrusted = s.AutoAcceptTrusted; c.ForceTransferSubnet = s.ForceTransferSubnet;
+            c.ChunkSizeMiB = s.ChunkSizeMiB; c.AutoStartOnShellSend = s.AutoStartOnShellSend;
+            c.ForceTransferSubnet = s.ForceTransferSubnet;
             store.Save();
         }
         // Same identity as before, so PCs that remembered this one still do.

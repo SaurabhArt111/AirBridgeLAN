@@ -159,7 +159,16 @@ VALUES ($ts,$cat,$act,$st,$sum,$bef,$aft,$pn,$pi,$pm,$pd,$dir,$fn,$sz,$sp,$du,$s
 
     // ---------------------------------------------------------------- peers / trust
 
-    public void UpsertPeer(PeerRecord p)
+    /// <summary>
+    /// Notes a device that was seen. Announcements are not authenticated, so a remembered device is never changed by somebody
+    /// who only claims its ID; <see cref="Trust"/> does that after the person has agreed.
+    /// </summary>
+    public void UpsertPeer(PeerRecord p) => Upsert(p, force: false);
+
+    /// <summary>"Remember this device": from now on the holder of this certificate is not asked about again.</summary>
+    public void Trust(PeerRecord p) { p.Trusted = true; Upsert(p, force: true); }
+
+    private void Upsert(PeerRecord p, bool force)
     {
         if (_db == null) return;
         lock (_dbLock)
@@ -167,7 +176,8 @@ VALUES ($ts,$cat,$act,$st,$sum,$bef,$aft,$pn,$pi,$pm,$pd,$dir,$fn,$sz,$sp,$du,$s
             using var c = _db.CreateCommand();
             c.CommandText = @"INSERT INTO peers(device_id,hostname,ip,mac,os,fingerprint,trusted,first_seen,last_seen)
 VALUES($id,$h,$ip,$mac,$os,$fp,$tr,$now,$now)
-ON CONFLICT(device_id) DO UPDATE SET hostname=$h, ip=$ip, mac=COALESCE($mac,mac), os=$os, fingerprint=$fp, last_seen=$now";
+ON CONFLICT(device_id) DO UPDATE SET hostname=$h, ip=$ip, mac=COALESCE($mac,mac), os=$os, fingerprint=$fp, trusted=MAX(peers.trusted,$tr), last_seen=$now" +
+                (force ? "" : " WHERE peers.trusted=0 OR peers.fingerprint=$fp");
             c.Parameters.AddWithValue("$id", p.DeviceId);
             c.Parameters.AddWithValue("$h", p.Hostname);
             c.Parameters.AddWithValue("$ip", Db(p.Ip));
@@ -190,6 +200,26 @@ ON CONFLICT(device_id) DO UPDATE SET hostname=$h, ip=$ip, mac=COALESCE($mac,mac)
             c.Parameters.AddWithValue("$fp", fingerprint);
             return c.ExecuteScalar() != null;
         }
+    }
+
+    /// <summary>Devices that may send without asking, newest first.</summary>
+    public List<PeerRecord> TrustedDevices()
+    {
+        var list = new List<PeerRecord>();
+        if (_db == null) return list;
+        lock (_dbLock)
+        {
+            using var c = _db.CreateCommand();
+            c.CommandText = "SELECT device_id,hostname,os,fingerprint,last_seen FROM peers WHERE trusted=1 AND fingerprint IS NOT NULL ORDER BY last_seen DESC LIMIT 200";
+            using var r = c.ExecuteReader();
+            while (r.Read())
+                list.Add(new PeerRecord
+                {
+                    DeviceId = r.GetString(0), Hostname = r.IsDBNull(1) ? "" : r.GetString(1), Os = r.IsDBNull(2) ? null : r.GetString(2), Fingerprint = r.GetString(3), Trusted = true,
+                    LastSeenUtc = DateTime.TryParse(r.IsDBNull(4) ? "" : r.GetString(4), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var t) ? t : default,
+                });
+        }
+        return list;
     }
 
     public void SetTrusted(string fingerprint, bool trusted)

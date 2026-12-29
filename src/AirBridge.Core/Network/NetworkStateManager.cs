@@ -173,11 +173,11 @@ public sealed class NetworkStateManager : INetworkState
         var live = NetworkInterface.GetAllNetworkInterfaces().First(n => n.Id == nic.Id);
         var ua = live.GetIPProperties().UnicastAddresses.First(u => u.Address.ToString() == ipText);
         string subnetForFw = $"{IPv4Util.Network(ua.Address, ua.IPv4Mask)}/{ua.IPv4Mask}";
-        var rules = _firewall.CreateRules(opt.TransferPort, opt.DiscoveryPort, opt.LocalSendPort, new[] { subnetForFw });
+        var rules = _firewall.CreateRules(opt.TransferPort, opt.DiscoveryPort, opt.LocalSendPort, opt.QuickSharePort, opt.PagePort, new[] { subnetForFw });
         state.CreatedFirewallRules.AddRange(rules);
         _store.Save(state);
         Audit("FirewallRulesCreated",
-            $"Allowed inbound TCP {opt.TransferPort} + UDP {opt.DiscoveryPort}{(opt.LocalSendPort is { } ls ? $" + TCP/UDP {ls} (phones)" : "")} from {IPv4Util.Cidr(ua.Address, ua.IPv4Mask)} only, for this app only.",
+            $"Allowed inbound TCP {opt.TransferPort} + UDP {opt.DiscoveryPort}{(opt.LocalSendPort is { } ls ? $" + TCP/UDP {ls} (phones)" : "")}{(opt.QuickSharePort is { } qs ? $" + TCP {qs}, UDP 5353 (Quick Share)" : "")}{(opt.PagePort is { } pg ? $" + TCP {pg} (page for phones)" : "")} from {IPv4Util.Cidr(ua.Address, ua.IPv4Mask)} only, for this app only.",
             "OK", "No AirBridge rules", string.Join("; ", rules));
 
         return new ActivationResult

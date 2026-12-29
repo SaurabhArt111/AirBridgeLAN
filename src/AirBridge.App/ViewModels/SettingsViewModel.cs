@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using AirBridge.App.Services;
 using Microsoft.UI.Xaml;
 
@@ -35,7 +36,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private double _parallelStreams;
     [ObservableProperty] private double _chunkSizeMiB;
-    [ObservableProperty] private bool _autoAcceptTrusted;
     [ObservableProperty] private bool _forceTransferSubnet;
     [ObservableProperty] private bool _showRestartHint;
 
@@ -43,6 +43,29 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _phonesEnabled;
     [ObservableProperty] private double _phonesPort;
     [ObservableProperty] private string _phonesPin = "";
+    [ObservableProperty] private bool _quickShareEnabled;
+    [ObservableProperty] private double _quickSharePort;
+    [ObservableProperty] private double _pagePort;
+    [ObservableProperty] private bool _notifications;
+
+    /// <summary>Devices that may send without asking.</summary>
+    public ObservableCollection<PeerRecord> Remembered { get; } = new();
+    [ObservableProperty] private bool _hasRemembered;
+
+    public void LoadRemembered()
+    {
+        Remembered.Clear();
+        foreach (var d in _audit.TrustedDevices()) Remembered.Add(d);
+        HasRemembered = Remembered.Count > 0;
+    }
+
+    public void Forget(PeerRecord device)
+    {
+        if (string.IsNullOrEmpty(device.Fingerprint)) return;
+        _audit.SetTrusted(device.Fingerprint, false);
+        _audit.Log(AuditCategory.Security, "DeviceForgotten", $"{device.Hostname} has to be accepted again from now on.");
+        LoadRemembered();
+    }
     // 0 = everyone (ask), 1 = remembered devices only, 2 = nobody
     [ObservableProperty] private int _receiveFromIndex;
     [ObservableProperty] private bool _sortReceived;
@@ -74,9 +97,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         CloseToTray = s.CloseToTray;
         AutoStartOnShellSend = s.AutoStartOnShellSend;
         ChunkSizeMiB = s.ChunkSizeMiB;
-        AutoAcceptTrusted = s.AutoAcceptTrusted;
         ForceTransferSubnet = s.ForceTransferSubnet;
         PhonesEnabled = s.PhonesEnabled; PhonesPort = s.PhonesPort; PhonesPin = s.PhonesPin;
+        QuickShareEnabled = s.QuickShareEnabled; QuickSharePort = s.QuickSharePort; PagePort = s.PagePort; Notifications = s.Notifications;
         ReceiveFromIndex = s.ReceiveFrom switch { "Trusted" => 1, "Nobody" => 2, _ => 0 };
         SortReceived = s.SortReceived; MarkReceived = s.MarkReceived; Hotkey = s.Hotkey;
     }
@@ -91,6 +114,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnDownloadFolderChanged(string value) => Persist();
     partial void OnPhonesEnabledChanged(bool value) { ShowRestartHint = _shell.IsActive; Persist(); }
     partial void OnPhonesPortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
+    partial void OnQuickShareEnabledChanged(bool value) { ShowRestartHint = _shell.IsActive; Persist(); }
+    partial void OnQuickSharePortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
+    partial void OnPagePortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
+    partial void OnNotificationsChanged(bool value) => Persist();
     partial void OnPhonesPinChanged(string value) => Persist();
     partial void OnReceiveFromIndexChanged(int value) => Persist();
     partial void OnSortReceivedChanged(bool value) => Persist();
@@ -108,7 +135,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnAutoStartOnShellSendChanged(bool value) => Persist();
     partial void OnParallelStreamsChanged(double value) => Persist();
     partial void OnChunkSizeMiBChanged(double value) => Persist();
-    partial void OnAutoAcceptTrustedChanged(bool value) => Persist();
     partial void OnForceTransferSubnetChanged(bool value) => Persist();
 
     private void Persist()
@@ -125,9 +151,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.AutoStartOnShellSend = AutoStartOnShellSend;
         s.ParallelStreams = SafeInt(ParallelStreams, s.ParallelStreams);
         s.ChunkSizeMiB = SafeInt(ChunkSizeMiB, s.ChunkSizeMiB);
-        s.AutoAcceptTrusted = AutoAcceptTrusted;
         s.ForceTransferSubnet = ForceTransferSubnet;
         s.PhonesEnabled = PhonesEnabled; s.PhonesPort = SafeInt(PhonesPort, s.PhonesPort); s.PhonesPin = PhonesPin;
+        s.QuickShareEnabled = QuickShareEnabled; s.QuickSharePort = SafeInt(QuickSharePort, s.QuickSharePort); s.PagePort = SafeInt(PagePort, s.PagePort); s.Notifications = Notifications;
         s.ReceiveFrom = ReceiveFromIndex switch { 0 => "Everyone", 1 => "Trusted", 2 => "Nobody", _ => s.ReceiveFrom };      // -1 while the control loads: must never open up
         s.SortReceived = SortReceived; s.MarkReceived = MarkReceived; s.Hotkey = Hotkey;
         _store.Save();

@@ -15,6 +15,8 @@ public static class AppServices
     public static PeerDiscoveryService Discovery { get; private set; } = null!;
     public static FileTransferService Transfer { get; private set; } = null!;
     public static LocalSendService Phones { get; private set; } = null!;
+    public static QuickShareService QuickShare { get; private set; } = null!;
+    public static WebPageService Page { get; private set; } = null!;
     public static TransferModeController Controller { get; private set; } = null!;
     public static ThemeService Theme { get; private set; } = null!;
 
@@ -42,11 +44,13 @@ public static class AppServices
         Discovery = new PeerDiscoveryService(Self, Audit);
         Transfer = new FileTransferService(Settings, Audit, Certificate, Self);
         Phones = new LocalSendService(Settings, Audit, Certificate, Self, Transfer);
-        Controller = new TransferModeController(Network, Discovery, Transfer, Phones, Settings, Audit, Certificate, Self);
+        QuickShare = new QuickShareService(Settings, Audit, Self, Transfer);
+        Page = new WebPageService(Settings, Audit, Self, Transfer);
+        Controller = new TransferModeController(Network, Discovery, Transfer, Phones, QuickShare, Page, Settings, Audit, Certificate, Self);
         Theme = new ThemeService();
 
         Shell = new ShellViewModel(Controller, Settings, Ui);
-        Hub = new TransferHubViewModel(Shell, Discovery, Phones, Transfer, Settings, Ui);
+        Hub = new TransferHubViewModel(Shell, Discovery, Phones, QuickShare, Page, Transfer, Settings, Ui);
         Transfers = new ActiveTransfersViewModel(Transfer, Ui);
         AuditLog = new AuditLogViewModel(Audit, Shell, Ui);
         Received = new ReceivedFilesViewModel(Settings, Ui);

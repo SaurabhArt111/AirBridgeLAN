@@ -34,7 +34,9 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <PublishReadyToRun>false</PublishReadyToRun>
     <PublishTrimmed>false</PublishTrimmed>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
+    <!-- It mostly waits in the background: prefer little memory and no extra garbage collection thread. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <ApplicationIcon>Assets\AirBridge.ico</ApplicationIcon>
     <!-- Publish output: English only, no symbol files. ReadyToRun is off: it needs an extra download and gains little here. -->
     <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
@@ -54,6 +56,8 @@
     <Using Include="AirBridge.Core.Discovery" />
     <Using Include="AirBridge.Core.Transfer" />
     <Using Include="AirBridge.Core.LocalSend" />
+    <Using Include="AirBridge.Core.QuickShare" />
+    <Using Include="AirBridge.Core.WebPage" />
     <Using Include="CommunityToolkit.Mvvm.ComponentModel" />
     <Using Include="CommunityToolkit.Mvvm.Input" />
   </ItemGroup>
@@ -62,6 +66,10 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
 
   <ItemGroup>

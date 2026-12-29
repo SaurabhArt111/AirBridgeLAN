@@ -78,6 +78,10 @@ public sealed class NetworkActivationOptions
     public int DiscoveryPort { get; init; } = 45601;
     /// <summary>TCP and UDP port for phones (LocalSend protocol); null = keep it closed.</summary>
     public int? LocalSendPort { get; init; }
+    /// <summary>TCP port for Android's Quick Share (also opens multicast DNS, UDP 5353); null = keep it closed.</summary>
+    public int? QuickSharePort { get; init; }
+    /// <summary>TCP port of the page for phones without an app; null = keep it closed.</summary>
+    public int? PagePort { get; init; }
     public bool ForceTransferSubnet { get; init; }
     public string DeviceSeed { get; init; } = Environment.MachineName;
 
@@ -85,7 +89,8 @@ public sealed class NetworkActivationOptions
     public void Validate()
     {
         static bool Port(int p) => p is >= 1024 and <= 65535;
-        if (!Port(TransferPort) || !Port(DiscoveryPort) || LocalSendPort is { } l && !Port(l)) throw new NetworkStateException("Ports must be between 1024 and 65535.");
+        if (!Port(TransferPort) || !Port(DiscoveryPort) || LocalSendPort is { } l && !Port(l) ||
+            QuickSharePort is { } q && !Port(q) || PagePort is { } w && !Port(w)) throw new NetworkStateException("Ports must be between 1024 and 65535.");
         if (PreferredAdapterId is { Length: > 64 } || DeviceSeed is not { Length: > 0 and <= 64 }) throw new NetworkStateException("Invalid request.");
     }
 }

@@ -3,7 +3,26 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:svc="using:AirBridge.App.Services"
+    xmlns:m="using:AirBridge.Core.Models"
     NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <DataTemplate x:Key="RememberedTemplate" x:DataType="m:PeerRecord">
+            <Grid ColumnSpacing="12" Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE977;" FontSize="16" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Hostname}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Os}" Style="{StaticResource CaptionSecondaryStyle}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Button Grid.Column="2" Content="Forget" Click="Forget_Click" Tag="{x:Bind}" />
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Grid Padding="36,8,36,36">
@@ -34,7 +53,7 @@
             <!-- Windows integration -->
             <Border Style="{StaticResource CardStyle}">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Quick sending" Style="{StaticResource SectionTitleStyle}" />
+                    <TextBlock Text="Quick access and background" Style="{StaticResource SectionTitleStyle}" />
                     <StackPanel Spacing="6">
                         <TextBlock Text="&quot;Send with AirBridge&quot; in the right-click menu of files and folders" TextWrapping="Wrap" />
                         <TextBlock Text="{x:Bind ViewModel.MenuStatus, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
@@ -48,12 +67,13 @@
                     <ToggleSwitch Header="Turn on Transfer Mode when I choose &quot;Send with AirBridge&quot;"
                                   IsOn="{x:Bind ViewModel.AutoStartOnShellSend, Mode=TwoWay}" OnContent="On" OffContent="Off - I start it myself" />
                     <ToggleSwitch Header="Ctrl+Alt+B opens the quick panel from anywhere" IsOn="{x:Bind ViewModel.Hotkey, Mode=TwoWay}" OnContent="On" OffContent="Off" />
+                    <ToggleSwitch Header="Tell me when a transfer has finished or failed" IsOn="{x:Bind ViewModel.Notifications, Mode=TwoWay}" OnContent="On - as a Windows notification" OffContent="Off" />
                     <ToggleSwitch Header="Start with Windows, hidden in the notification area"
                                   IsOn="{x:Bind ViewModel.StartWithWindows, Mode=TwoWay}"
                                   OnContent="On (Transfer Mode stays off until you turn it on)" OffContent="Off" />
                     <ToggleSwitch Header="Closing the window keeps AirBridge in the notification area"
                                   IsOn="{x:Bind ViewModel.CloseToTray, Mode=TwoWay}"
-                                  OnContent="On - an active Transfer Mode keeps running; quit from the icon's menu" OffContent="Off - closing restores the network settings and quits" />
+                                  OnContent="On - it then uses next to nothing until you need it; quit from the icon's menu" OffContent="Off - closing restores the network settings and quits" />
                     <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.IntegrationMessage), Mode=OneWay}" IsClosable="False" Severity="Warning"
                              Message="{x:Bind ViewModel.IntegrationMessage, Mode=OneWay}" />
                 </StackPanel>
@@ -80,9 +100,12 @@
                                   OnContent="On - Pictures, Videos, Music, Documents, …" OffContent="Off - everything in one folder" />
                     <ToggleSwitch Header="Mark received files as coming from another computer" IsOn="{x:Bind ViewModel.MarkReceived, Mode=TwoWay}"
                                   OnContent="On (recommended) - Windows checks programs before they start, Office opens documents in Protected View" OffContent="Off" />
-                    <ToggleSwitch Header="Skip the accept prompt for trusted devices"
-                                  IsOn="{x:Bind ViewModel.AutoAcceptTrusted, Mode=TwoWay}"
-                                  OnContent="On (only devices you ticked &quot;Remember this device&quot; for)" OffContent="Off - always ask" />
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Remembered devices" />
+                        <TextBlock Text="These send to this PC without a question. A device gets here when you tick &quot;Always accept&quot; while accepting." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                        <TextBlock Text="None yet." Visibility="{x:Bind svc:Fn.VisNot(ViewModel.HasRemembered), Mode=OneWay}" />
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.Remembered}" ItemTemplate="{StaticResource RememberedTemplate}" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 
@@ -90,14 +113,18 @@
             <Border Style="{StaticResource CardStyle}">
                 <StackPanel Spacing="12">
                     <TextBlock Text="Phones, tablets and Macs" Style="{StaticResource SectionTitleStyle}" />
-                    <ToggleSwitch Header="Exchange files with devices that have the LocalSend app" IsOn="{x:Bind ViewModel.PhonesEnabled, Mode=TwoWay}"
+                    <ToggleSwitch Header="Quick Share: exchange files with Android phones, no app needed" IsOn="{x:Bind ViewModel.QuickShareEnabled, Mode=TwoWay}"
+                                  OnContent="On - only while Transfer Mode is active, encrypted, and you accept every transfer" OffContent="Off" />
+                    <ToggleSwitch Header="LocalSend: exchange files with devices that have this free app" IsOn="{x:Bind ViewModel.PhonesEnabled, Mode=TwoWay}"
                                   OnContent="On - only while Transfer Mode is active, encrypted, and you accept every transfer" OffContent="Off" />
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <TextBox Header="PIN (optional)" Text="{x:Bind ViewModel.PhonesPin, Mode=TwoWay}" MaxLength="12" Width="170" PlaceholderText="none" />
-                        <NumberBox Header="Port (TCP and UDP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.PhonesPort, Mode=TwoWay}" Width="170" />
+                        <TextBox Header="LocalSend PIN (optional)" Text="{x:Bind ViewModel.PhonesPin, Mode=TwoWay}" MaxLength="12" Width="170" PlaceholderText="none" />
+                        <NumberBox Header="LocalSend port" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.PhonesPort, Mode=TwoWay}" Width="170" />
                     </StackPanel>
                     <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
                                Text="With a PIN, a phone has to enter it before you are even asked. Leave the port at 53317 unless you changed it in LocalSend as well." />
+                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
+                               Text="For iPhones there is also a page without any app: Transfer Hub, &quot;Connect an iPhone or any phone&quot;. It is only on while you use it." />
                 </StackPanel>
             </Border>
 
@@ -122,6 +149,10 @@
                     <StackPanel Orientation="Horizontal" Spacing="12">
                         <NumberBox Header="Transfer port (TCP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.TransferPort, Mode=TwoWay}" Width="170" />
                         <NumberBox Header="Discovery port (UDP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.DiscoveryPort, Mode=TwoWay}" Width="170" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <NumberBox Header="Quick Share port (TCP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.QuickSharePort, Mode=TwoWay}" Width="170" />
+                        <NumberBox Header="Phone page port (TCP)" Minimum="1024" Maximum="65535" SpinButtonPlacementMode="Hidden" Value="{x:Bind ViewModel.PagePort, Mode=TwoWay}" Width="170" />
                     </StackPanel>
                     <ToggleSwitch Header="Tune parallel streams to the link speed" IsOn="{x:Bind ViewModel.AutoTuneStreams, Mode=TwoWay}"
                                   OnContent="On - 4 for 1 Gbps, 6 for 2.5 / 5 Gbps, 8 above" OffContent="Off - use the number below" />

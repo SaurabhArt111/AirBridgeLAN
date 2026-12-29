@@ -8,41 +8,8 @@
     NavigationCacheMode="Required">
 
     <Page.Resources>
-        <!-- One discovered device: a round avatar. Dropping files on it sends them straight there. -->
-        <DataTemplate x:Key="PeerTemplate" x:DataType="vm:PeerViewModel">
-            <Border Width="176" Padding="14,16" CornerRadius="14" BorderThickness="1"
-                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    AllowDrop="True" Tag="{x:Bind}"
-                    DragOver="Peer_DragOver" DragLeave="Peer_DragLeave" Drop="Peer_Drop">
-                <StackPanel Spacing="8" HorizontalAlignment="Center">
-                    <Grid Width="68" Height="68">
-                        <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}" />
-                        <TextBlock Text="{x:Bind Initials, Mode=OneWay}" FontSize="24" FontWeight="SemiBold"
-                                   Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Grid>
-                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" HorizontalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" MaxWidth="150" />
-                    <TextBlock Text="{x:Bind Os, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}"
-                               HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150" />
-                    <Border CornerRadius="10" Padding="9,3" HorizontalAlignment="Center"
-                            Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="{x:Bind LinkGlyph, Mode=OneWay}" FontSize="12" />
-                            <TextBlock Text="{x:Bind Link, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </StackPanel>
-                    </Border>
-                    <TextBlock Text="{x:Bind Address, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" />
-                    <ToggleButton IsChecked="{x:Bind IsFavorite, Mode=OneWay}" Click="Favorite_Click" Tag="{x:Bind}" Padding="10,4" HorizontalAlignment="Center"
-                                  ToolTipService.ToolTip="Send dropped files here without asking which device" AutomationProperties.Name="Favorite device">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE734;" FontSize="12" />
-                            <TextBlock Text="Favorite" Style="{StaticResource CaptionTextBlockStyle}" />
-                        </StackPanel>
-                    </ToggleButton>
-                </StackPanel>
-            </Border>
+        <DataTemplate x:Key="MorePeerTemplate" x:DataType="vm:PeerViewModel">
+            <Button Content="{x:Bind Name, Mode=OneWay}" Margin="0,0,8,0" Click="MorePeer_Click" Tag="{x:Bind}" ToolTipService.ToolTip="{x:Bind Details, Mode=OneWay}" />
         </DataTemplate>
 
         <DataTemplate x:Key="PendingPeerTemplate" x:DataType="vm:PeerViewModel">
@@ -68,7 +35,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="2">
                     <TextBlock Text="Transfer Hub" Style="{StaticResource PageTitleStyle}" />
-                    <TextBlock Text="Send files between PCs, and to and from phones. By cable or your own network, no internet needed."
+                    <TextBlock Text="Send files between PCs, iPhones and Android phones. By cable or your own network, no internet needed."
                                Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
                 </StackPanel>
                 <ctl:StatusPill Grid.Column="1" VerticalAlignment="Center"
@@ -80,7 +47,7 @@
             <Border Style="{StaticResource CardStyle}" Padding="24">
                 <StackPanel Spacing="18" HorizontalAlignment="Stretch">
 
-                    <ctl:RadarView HorizontalAlignment="Center" IsActive="{x:Bind ViewModel.Shell.IsActive, Mode=OneWay}" />
+                    <ctl:RadarView x:Name="Radar" HorizontalAlignment="Center" IsActive="{x:Bind ViewModel.Shell.IsActive, Mode=OneWay}" Peers="{x:Bind ViewModel.Peers}" />
 
                     <!-- Off -->
                     <StackPanel Spacing="10" HorizontalAlignment="Center"
@@ -144,33 +111,58 @@
                                    Text="Starting temporarily sets the network to Private, gives a direct cable a private IP if no DHCP server exists, and opens firewall rules for this network only. Windows asks for permission once, for these changes. Everything is restored when you stop or close the app." />
                     </StackPanel>
 
-                    <!-- On: link info -->
+                    <!-- On: the radar above shows the devices; here is how this PC is connected -->
                     <StackPanel Spacing="14" Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.IsActive), Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                            <Border CornerRadius="10" Padding="10,4" Background="{ThemeResource SystemFillColorAttentionBackgroundBrush}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE839;" FontSize="13" />
-                                    <TextBlock Text="{x:Bind ViewModel.Shell.LinkBadge, Mode=OneWay}" FontWeight="SemiBold" />
-                                </StackPanel>
-                            </Border>
-                            <TextBlock VerticalAlignment="Center" Style="{StaticResource SecondaryTextStyle}">
-                                <Run Text="{x:Bind ViewModel.Shell.AdapterText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{x:Bind ViewModel.Shell.LocalIpText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{x:Bind ViewModel.Shell.SubnetText, Mode=OneWay}" />
-                            </TextBlock>
-                        </StackPanel>
-
-                        <TextBlock Text="{x:Bind ViewModel.Shell.SpeedHint, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center"
-                                   TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Visibility="{x:Bind svc:Fn.VisText(ViewModel.Shell.SpeedHint), Mode=OneWay}" />
-
-                        <TextBlock HorizontalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap"
-                                   Text="Looking for nearby devices… On the other PC, start Transfer Mode. On a phone, open the free LocalSend app on the same Wi-Fi."
+                        <TextBlock HorizontalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
+                                   Text="Looking for nearby devices… On the other PC, start Transfer Mode. On Android, open Quick Share. For an iPhone, use the button below."
                                    Visibility="{x:Bind svc:Fn.Vis(ViewModel.IsSearching), Mode=OneWay}" />
                         <TextBlock HorizontalAlignment="Center" Style="{StaticResource CaptionSecondaryStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
                                    Text="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.SearchHint), Mode=OneWay}" />
 
-                        <GridView ItemsSource="{x:Bind ViewModel.Peers}" ItemTemplate="{StaticResource PeerTemplate}"
-                                  SelectionMode="None" IsItemClickEnabled="False" HorizontalAlignment="Center"
-                                  Visibility="{x:Bind svc:Fn.Vis(ViewModel.HasPeers), Mode=OneWay}" />
-                        <HyperlinkButton Content="Add a device by its address" HorizontalAlignment="Center" Click="AddAddress_Click" />
+                        <StackPanel Spacing="6" HorizontalAlignment="Center" Visibility="{x:Bind svc:Fn.Vis(ViewModel.HasMorePeers), Mode=OneWay}">
+                            <TextBlock Text="More devices" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" />
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.MorePeers}" ItemTemplate="{StaticResource MorePeerTemplate}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                            <Button Click="Phone_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xED14;" FontSize="15" />
+                                    <TextBlock Text="Connect an iPhone or any phone" />
+                                </StackPanel>
+                            </Button>
+                            <Button Content="Add by address" Click="AddAddress_Click" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Visibility="{x:Bind svc:Fn.Vis(ViewModel.IsPageOpen), Mode=OneWay}">
+                            <TextBlock Text="The page for phones is on." Style="{StaticResource CaptionSecondaryStyle}" VerticalAlignment="Center" />
+                            <HyperlinkButton Content="Turn it off" Padding="6,2" Command="{x:Bind ViewModel.ClosePageCommand}" />
+                        </StackPanel>
+
+                        <Border CornerRadius="8" Padding="14,12" MaxWidth="640" HorizontalAlignment="Stretch" BorderThickness="1"
+                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="{x:Bind ViewModel.Shell.LinkGlyph, Mode=OneWay}" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind ViewModel.Shell.LinkBadge, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="{x:Bind ViewModel.Shell.LinkDetail, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind ViewModel.Shell.LinkRate, Mode=OneWay}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                    <TextBlock Text="possible file speed" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Right" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.LinkAdvice), Mode=OneWay}" IsClosable="False" Severity="Warning" MaxWidth="640"
+                                 Title="Slow connection" Message="{x:Bind ViewModel.LinkAdvice, Mode=OneWay}" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -207,13 +199,26 @@
                 </Grid>
             </Border>
 
-            <Expander Header="How do I connect a phone, tablet or Mac?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <Expander Header="How do I connect an iPhone, an Android phone or a Mac?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                 <StackPanel Spacing="12">
-                    <TextBlock TextWrapping="Wrap"
-                               Text="1. Install LocalSend on the phone. It is free and open source, for iPhone, iPad, Android, Mac and Linux.&#x0a;2. Connect the phone and this PC to the same Wi-Fi or router.&#x0a;3. Start Transfer Mode here and open LocalSend there. Each shows up on the other one's list." />
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="iPhone and iPad, without an app" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Choose &quot;Connect an iPhone or any phone&quot; and point the camera at the code. A page of this PC opens: send photos and files from there, or download what you send to it." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Android and Samsung, built in" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="To send: Share, Quick Share, then choose this PC. To receive: open Quick Share on the phone (in the quick settings) and let everyone nearby share with you; it then appears above. The four digits on both screens must match." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Any phone, Mac or Linux PC with the free LocalSend app" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Faster to use every day, encrypted, and it can be remembered. It appears in the share menu of the iPhone as well. Leave encryption switched on in LocalSend." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
                     <HyperlinkButton Content="Get LocalSend (localsend.org)" NavigateUri="https://localsend.org/" />
-                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
-                               Text="Transfers are encrypted. Leave encryption switched on in LocalSend: AirBridge does not talk to devices that turned it off. Keep the phone's screen on while files are moving." />
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Why not AirDrop itself?" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="AirDrop runs over a radio link of its own that only Apple devices have; the Wi-Fi drivers of Windows cannot use it. The two ways above do the same job for an iPhone." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Text="Phone and PC have to be in the same Wi-Fi or on the same router. Keep the phone's screen on while files are moving." />
                 </StackPanel>
             </Expander>
 

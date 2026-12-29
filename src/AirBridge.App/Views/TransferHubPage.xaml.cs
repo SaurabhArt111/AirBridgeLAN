@@ -2,7 +2,6 @@ using AirBridge.App.Services;
 using AirBridge.App.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace AirBridge.App.Views;
@@ -15,6 +14,7 @@ public sealed partial class TransferHubPage : Page
     {
         InitializeComponent();
         Loaded += (_, _) => AppServices.Shell.RefreshAdapters();
+        AppServices.Shell.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ShellViewModel.IsWatched)) Radar.IsPaused = !AppServices.Shell.IsWatched; };
     }
 
     private static IntPtr Hwnd => Win32.Hwnd(App.MainWindow!);
@@ -78,34 +78,6 @@ public sealed partial class TransferHubPage : Page
         finally { deferral.Complete(); }
     }
 
-    // A specific PC card
-    private void Peer_DragOver(object sender, DragEventArgs e)
-    {
-        var peer = (sender as FrameworkElement)?.Tag as PeerViewModel;
-        AcceptFiles(e, peer != null ? $"Send to {peer.Name}" : "Send");
-        e.Handled = true;                       // don't let the zone behind it highlight too
-        if (sender is Border b) Highlight(b);
-    }
-
-    private void Peer_DragLeave(object sender, DragEventArgs e)
-    {
-        if (sender is Border b) Unhighlight(b);
-    }
-
-    private async void Peer_Drop(object sender, DragEventArgs e)
-    {
-        var deferral = e.GetDeferral();
-        try
-        {
-            e.Handled = true;
-            if (sender is Border b) Unhighlight(b);
-            var peer = (sender as FrameworkElement)?.Tag as PeerViewModel;
-            var paths = await ReadPathsAsync(e.DataView);
-            if (peer != null && paths.Count > 0) ViewModel.SendTo(peer, paths);
-        }
-        finally { deferral.Complete(); }
-    }
-
     // ------------------------------------------------------------------------------------ browse buttons
 
     private void BrowseFiles_Click(object sender, RoutedEventArgs e)
@@ -126,11 +98,12 @@ public sealed partial class TransferHubPage : Page
         if (problem.Length > 0) ViewModel.Message = problem;
     }
 
-    private void Favorite_Click(object sender, RoutedEventArgs e)
+    private async void Phone_Click(object sender, RoutedEventArgs e) => await QrDialog.ShowAsync();
+
+    private void MorePeer_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton { Tag: PeerViewModel peer } button) return;
-        ViewModel.ToggleFavorite(peer);
-        button.IsChecked = peer.IsFavorite;
+        if (sender is not Button { Tag: PeerViewModel peer } button) return;
+        if (ViewModel.HasPending) ViewModel.SendPendingToCommand.Execute(peer); else PeerMenu.Create(peer, Hwnd).ShowAt(button);
     }
 
     private async void AddAddress_Click(object sender, RoutedEventArgs e)

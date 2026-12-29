@@ -33,6 +33,12 @@
     <Using Include="AirBridge.Core.Discovery" />
     <Using Include="AirBridge.Core.Transfer" />
     <Using Include="AirBridge.Core.LocalSend" />
+    <Using Include="AirBridge.Core.QuickShare" />
+    <Using Include="AirBridge.Core.WebPage" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="WebPage\page.html" LogicalName="page.html" />
   </ItemGroup>
 
 </Project>

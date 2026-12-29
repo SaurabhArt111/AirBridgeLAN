@@ -37,14 +37,14 @@ public sealed partial class MainWindow : Window
         AppServices.Theme.Attach(this, RootGrid, ThemeService.Parse(AppServices.Settings.Current.Theme));
 
         // Also raised when the window is being hidden.
-        Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) IsShown = true; };
+        Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated && !IsShown) { IsShown = true; PowerSaver.Update(); } };
 
         AppServices.Transfer.ApprovalHandler = r => r.Text is { } text ? ShowPhoneTextAsync(r, text) : ShowApprovalDialogAsync(r);
         AppServices.Transfer.TextReceived += (from, text) => _ = AppServices.Ui.RunAsync(() => ShowTextAsync(from, text, null));
         AppServices.Phones.PinHandler = (device, wrong) => AppServices.Ui.RunAsync(() =>
             AskAsync($"{device} asks for a PIN", wrong ? "That PIN was wrong. Look at the other device and try again." : "Enter the PIN that is set in LocalSend on that device.", "PIN", "Continue"));
         AppServices.Hub.TransferStarted += () => NavigateTo("transfers");
-        Nav.SelectedItem = Nav.MenuItems[0];
+        if (!Program.StartedInTray) Nav.SelectedItem = Nav.MenuItems[0];         // started hidden: build the page when somebody wants to see it
     }
 
     // ------------------------------------------------------------------------------------ look & feel
@@ -96,8 +96,9 @@ public sealed partial class MainWindow : Window
 
     public void ShowFromTray(string? page = null)
     {
-        if (page != null) NavigateTo(page);
+        NavigateTo(page ?? (Nav.SelectedItem == null ? "hub" : ""));
         IsShown = true;
+        PowerSaver.Update();
         Win32.GetAppWindow(this).Show();
         Activate();
         Win32.BringToFront(this);
@@ -107,6 +108,7 @@ public sealed partial class MainWindow : Window
     {
         IsShown = false;
         Win32.GetAppWindow(this).Hide();
+        PowerSaver.Update();
     }
 
     /// <summary>Dialogs need a window that has been shown at least once.</summary>
@@ -137,7 +139,17 @@ public sealed partial class MainWindow : Window
         if (_closeAllowed) return;                 // second pass, after the revert finished
         args.Cancel = true;
         if (_closeStarted) return;
-        if (Program.StartedInTray || AppServices.Settings.Current.CloseToTray) { HideToTray(); return; }
+        if (Program.StartedInTray || AppServices.Settings.Current.CloseToTray)
+        {
+            HideToTray();
+            if (!AppServices.Settings.Current.TrayHintShown)
+            {
+                AppServices.Settings.Current.TrayHintShown = true;
+                AppServices.Settings.Save(raiseChanged: false);
+                Notifications.Show("AirBridge keeps running", "Press Ctrl+Alt+B or click its icon next to the clock. To quit, right-click the icon.");
+            }
+            return;
+        }
         _closeStarted = true;
         _ = CloseGracefullyAsync();
     }
@@ -148,9 +160,7 @@ public sealed partial class MainWindow : Window
         // Stops discovery + listener, removes firewall rules, restores IP/DNS/profile, flushes the audit log.
         await Task.Run(() => AppServices.Controller.ShutdownAsync());
         _closeAllowed = true;
-        App.Tray?.Dispose();
-        App.Flyout?.Dispose();
-        App.Drop?.Dispose();
+        App.DisposeWindows();
         Close();
         Application.Current.Exit();
     }
@@ -158,7 +168,7 @@ public sealed partial class MainWindow : Window
     // ------------------------------------------------------------------------------------ small dialogs
 
     /// <summary>One dialog at a time; brings the window up if it was hidden and hides it again afterwards.</summary>
-    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog, TransferJob? closeWith = null)
+    public async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog, TransferJob? closeWith = null)
     {
         await _dialogGate.WaitAsync();
         try
@@ -219,91 +229,89 @@ public sealed partial class MainWindow : Window
     private Task<ApprovalResult> ShowApprovalDialogAsync(IncomingTransferRequest r) =>
         AppServices.Ui.RunAsync(async () =>
         {
-            var remember = new CheckBox { Content = "Remember this device (don't ask me again)", Margin = new Thickness(0, 12, 0, 0) };
+            var remember = new CheckBox { Content = $"Always accept from {r.PeerName}, without asking" };
             bool wasHidden = !IsShown;
             var dialog = new ContentDialog
             {
-                Title = $"{r.PeerName} wants to send you files",
-                PrimaryButtonText = "Accept",
-                CloseButtonText = "Decline",
-                DefaultButton = ContentDialogButton.Close,       // Enter must NOT accept by accident
+                Title = $"Receive files from {r.PeerName}?",
+                PrimaryButtonText = "Accept", CloseButtonText = "Decline",
+                DefaultButton = ContentDialogButton.None,        // Enter must NOT accept by accident
+                PrimaryButtonStyle = (Style)Application.Current.Resources["AccentButtonStyle"],
                 Content = BuildApprovalContent(r, remember),
             };
+            // The dialog can appear while somebody is typing or clicking elsewhere: ignore what was not meant for it.
+            var opened = DateTime.MaxValue;
+            dialog.Opened += (_, _) => opened = DateTime.UtcNow;
+            dialog.PrimaryButtonClick += (_, e) => e.Cancel = opened == DateTime.MaxValue || DateTime.UtcNow - opened < TimeSpan.FromMilliseconds(700);
             bool accepted = await ShowDialogAsync(dialog, r.Job) == ContentDialogResult.Primary;
-            if (accepted && wasHidden) App.Flyout?.Show();       // progress in the small panel
+            if (accepted && wasHidden) App.Flyout.Show();        // progress in the small panel
             return new ApprovalResult(accepted, accepted && r.CanRemember && remember.IsChecked == true);
         });
 
+    private static T Resource<T>(string key) => (T)Application.Current.Resources[key];
+
+    private static Border Card(UIElement content) => new()
+    {
+        CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10, 14, 10), BorderThickness = new Thickness(1),
+        Background = Resource<Brush>("CardBackgroundFillColorSecondaryBrush"), BorderBrush = Resource<Brush>("CardStrokeColorDefaultBrush"), Child = content,
+    };
+
+    /// <summary>Glyph, name (cut with "…" if too long) and a text at the right edge.</summary>
+    private static Grid Row(string glyph, string name, string right, string? below = null)
+    {
+        var grid = new Grid { ColumnSpacing = 12, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } } };
+        var icon = new FontIcon { Glyph = glyph, FontSize = 18, VerticalAlignment = VerticalAlignment.Center };
+        var middle = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis } } };
+        if (below != null) middle.Children.Add(new TextBlock { Text = below, Style = Resource<Style>("CaptionSecondaryStyle") });
+        var end = new TextBlock { Text = right, Style = Resource<Style>("CaptionSecondaryStyle"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(middle, 1); Grid.SetColumn(end, 2);
+        grid.Children.Add(icon); grid.Children.Add(middle); grid.Children.Add(end);
+        return grid;
+    }
+
     private static UIElement BuildApprovalContent(IncomingTransferRequest r, CheckBox remember)
     {
-        var panel = new StackPanel { Spacing = 8, MinWidth = 380 };
+        const int MaxRows = 4;
+        var panel = new StackPanel { Spacing = 12, MinWidth = 400, MaxWidth = 460 };
 
+        // What was selected over there, not every file inside: "JARVIS, 19,053 files, 1.27 GB".
+        var rows = new StackPanel { Spacing = 10 };
+        foreach (var i in r.Items.Take(r.Items.Count == MaxRows + 1 ? MaxRows + 1 : MaxRows))
+            rows.Children.Add(Row(i.IsFolder ? "\uE8B7" : "\uE8A5", i.Name, Fmt.Bytes(i.Bytes), i.IsFolder ? $"Folder, {i.Files:N0} file{(i.Files == 1 ? "" : "s")}" : null));
+        if (r.Items.Count > MaxRows + 1) rows.Children.Add(new TextBlock { Text = $"and {r.Items.Count - MaxRows:N0} more", Style = Resource<Style>("CaptionSecondaryStyle") });
+        if (r.Items.Count == 0) rows.Children.Add(new TextBlock { Text = string.Join("\n", r.SampleNames.DefaultIfEmpty("A text")), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(Card(rows));
+        string kind = r.Kind switch { PeerKind.LocalSend => "LocalSend", PeerKind.QuickShare => "Quick Share", PeerKind.Browser => "page of this PC", _ => r.PeerOs.Split(" (")[0] };
         panel.Children.Add(new TextBlock
         {
-            Text = $"{r.FileCount:N0} item{(r.FileCount == 1 ? "" : "s")} · {Fmt.Bytes(r.TotalBytes)}",
-            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = string.Join("\n", r.SampleNames) + (r.FileCount > r.SampleNames.Count ? $"\n… and {r.FileCount - r.SampleNames.Count:N0} more" : ""),
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.8,
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = $"From {r.PeerName} · {r.PeerAddress}" + (string.IsNullOrEmpty(r.PeerOs) ? "" : $" · {r.PeerOs}") +
-                   (string.IsNullOrEmpty(r.PeerMac) ? "" : $" · {r.PeerMac}"),
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Opacity = 0.7,
-            TextWrapping = TextWrapping.Wrap,
+            Text = $"{r.FileCount:N0} {(r.FileCount == 1 ? "item" : "items")}, {Fmt.Bytes(r.TotalBytes)} in total. From {r.PeerAddress}{(kind.Length > 0 ? $", {kind}" : "")}.",
+            Style = Resource<Style>("CaptionSecondaryStyle"), TextWrapping = TextWrapping.Wrap,
         });
 
-        if (r.Kind == PeerKind.LocalSend)
+        if (r.PairingCode.Length > 0)
         {
-            panel.Children.Add(new TextBlock
+            // Both devices derive it from the encryption keys, so a different code reveals somebody in the middle.
+            panel.Children.Add(Card(new StackPanel
             {
-                Text = $"Accept only if you know who is sending right now: LocalSend shows no confirmation code, and anybody on this network can call their device \"{r.PeerName}\"." +
-                       (AppServices.Settings.Current.MarkReceived ? " Windows checks received programs before they start." : ""),
-                TextWrapping = TextWrapping.Wrap,
-                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Opacity = 0.8,
-            });
-            if (r.CanRemember) panel.Children.Add(remember);     // only if the device proved its identity with a certificate
-            return panel;
-        }
-
-        // The 6-digit pairing code: both PCs derive it from both certificates, so a mismatch reveals a man-in-the-middle.
-        var codeCard = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(16, 12, 16, 12),
-            Margin = new Thickness(0, 8, 0, 0),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
-            Child = new StackPanel
-            {
-                Spacing = 4,
-                HorizontalAlignment = HorizontalAlignment.Center,
+                Spacing = 2,
                 Children =
                 {
-                    new TextBlock { Text = "Confirmation code", HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0.7 },
                     new TextBlock
                     {
-                        Text = r.PairingCode, FontSize = 38, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                        FontFamily = new FontFamily("Cascadia Mono, Consolas"), HorizontalAlignment = HorizontalAlignment.Center,
-                        IsTextSelectionEnabled = true,
+                        Text = r.PairingCode, FontSize = 30, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"),
+                        CharacterSpacing = 80, HorizontalAlignment = HorizontalAlignment.Center,
                     },
+                    new TextBlock { Text = $"Accept only if {r.PeerName} shows the same code.", Style = Resource<Style>("CaptionSecondaryStyle"), HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap },
                 },
-            },
-        };
-        panel.Children.Add(codeCard);
-        panel.Children.Add(new TextBlock
-        {
-            Text = $"Accept only if {r.PeerName} shows the SAME code. Files are saved to your download folder.",
-            TextWrapping = TextWrapping.Wrap,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Opacity = 0.7,
-        });
-        panel.Children.Add(remember);
+            }));
+        }
+        else
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"There is no code to compare here, and anybody in this network can call their device \"{r.PeerName}\". Accept only if you know who is sending right now.",
+                TextWrapping = TextWrapping.Wrap, Style = Resource<Style>("CaptionSecondaryStyle"),
+            });
+        if (r.CanRemember) panel.Children.Add(remember);         // only if the device proved its identity with a certificate
         return panel;
     }
 }

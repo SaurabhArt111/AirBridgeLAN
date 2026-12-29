@@ -17,6 +17,13 @@
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="CornerRadius" Value="6" />
         </Style>
+        <Style x:Key="FooterButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
         <Style x:Key="TileLabel" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="TextAlignment" Value="Center" />
@@ -25,7 +32,7 @@
 
         <DataTemplate x:Key="PeerRow" x:DataType="vm:PeerViewModel">
             <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,8" Margin="0,0,0,6" CornerRadius="8"
-                    Click="Peer_Click" Tag="{x:Bind}" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}">
+                    Click="Peer_Click" Tag="{x:Bind}" ToolTipService.ToolTip="{x:Bind Details, Mode=OneWay}" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -39,7 +46,7 @@
                     </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{x:Bind Link, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind Status, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <FontIcon Grid.Column="2" Glyph="&#xE724;" FontSize="16" VerticalAlignment="Center" />
                 </Grid>
@@ -47,7 +54,7 @@
         </DataTemplate>
 
         <DataTemplate x:Key="TransferRow" x:DataType="vm:TransferItemViewModel">
-            <StackPanel Spacing="4" Margin="0,0,0,10">
+            <StackPanel Spacing="4" Margin="0,0,0,8">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -66,7 +73,9 @@
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
-        <StackPanel x:Name="Body" Spacing="14" Padding="20,18,20,14" SizeChanged="Body_SizeChanged">
+        <!-- Top, not Stretch: a stretched panel is always as tall as the window, so the window could grow but never shrink again. -->
+        <StackPanel x:Name="Body" VerticalAlignment="Top" SizeChanged="Body_SizeChanged">
+        <StackPanel Spacing="14" Padding="20,18,20,16">
 
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
@@ -87,7 +96,6 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
@@ -114,20 +122,8 @@
                     <TextBlock Text="Drop window" Style="{StaticResource TileLabel}" />
                 </StackPanel>
                 <StackPanel Grid.Row="1" Grid.Column="2" Spacing="6">
-                    <Button Style="{StaticResource TileButton}" Click="Received_Click" AutomationProperties.Name="Received files"><FontIcon Glyph="&#xE896;" FontSize="18" /></Button>
-                    <TextBlock Text="Received" Style="{StaticResource TileLabel}" />
-                </StackPanel>
-                <StackPanel Grid.Row="2" Spacing="6">
-                    <Button Style="{StaticResource TileButton}" Click="Transfers_Click" AutomationProperties.Name="Transfers"><FontIcon Glyph="&#xE8AB;" FontSize="18" /></Button>
-                    <TextBlock Text="Transfers" Style="{StaticResource TileLabel}" />
-                </StackPanel>
-                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6">
-                    <Button Style="{StaticResource TileButton}" Click="OpenApp_Click" AutomationProperties.Name="Open AirBridge"><FontIcon Glyph="&#xE8A7;" FontSize="18" /></Button>
-                    <TextBlock Text="Open app" Style="{StaticResource TileLabel}" />
-                </StackPanel>
-                <StackPanel Grid.Row="2" Grid.Column="2" Spacing="6">
-                    <Button Style="{StaticResource TileButton}" Click="Settings_Click" AutomationProperties.Name="Settings"><FontIcon Glyph="&#xE713;" FontSize="18" /></Button>
-                    <TextBlock Text="Settings" Style="{StaticResource TileLabel}" />
+                    <Button Style="{StaticResource TileButton}" Click="Phone_Click" AutomationProperties.Name="Connect an iPhone or any phone"><FontIcon Glyph="&#xE8EA;" FontSize="18" /></Button>
+                    <TextBlock Text="iPhone (QR)" Style="{StaticResource TileLabel}" />
                 </StackPanel>
             </Grid>
 
@@ -137,6 +133,7 @@
                       Visibility="{x:Bind svc:Fn.VisOnlyFirst(Shell.HasMultipleAdapters, Shell.IsActive), Mode=OneWay}" />
 
             <InfoBar Severity="Error" IsClosable="False" IsOpen="{x:Bind Shell.HasError, Mode=OneWay}" Message="{x:Bind Shell.ErrorMessage, Mode=OneWay}" />
+            <InfoBar Severity="Warning" IsClosable="False" IsOpen="{x:Bind Shell.IsOffline, Mode=OneWay}" Message="Not connected. Plug in a network cable or join a Wi-Fi." />
 
             <!-- Items waiting for a device -->
             <Border Padding="12,10" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -160,18 +157,37 @@
             <!-- Nearby devices -->
             <StackPanel Spacing="8" Visibility="{x:Bind svc:Fn.Vis(Shell.IsActive), Mode=OneWay}">
                 <TextBlock Text="Nearby devices" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <TextBlock Text="Looking… On the other PC, start Transfer Mode. On a phone, open the LocalSend app on the same Wi-Fi."
+                <TextBlock Text="Looking… Start Transfer Mode on the other PC, or open Quick Share on Android."
                            Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisNot(Hub.HasPeers), Mode=OneWay}" />
                 <ItemsControl ItemsSource="{x:Bind Hub.Peers}" ItemTemplate="{StaticResource PeerRow}" />
-                <TextBlock Text="{x:Bind Shell.SpeedHint, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
-                           Visibility="{x:Bind svc:Fn.VisText(Shell.SpeedHint), Mode=OneWay}" />
             </StackPanel>
 
             <TextBlock Text="{x:Bind Hub.Message, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisText(Hub.Message), Mode=OneWay}" />
 
             <!-- Latest transfers -->
-            <ItemsControl ItemsSource="{x:Bind Transfers.Recent}" ItemTemplate="{StaticResource TransferRow}"
-                          Visibility="{x:Bind svc:Fn.Vis(Transfers.HasItems), Mode=OneWay}" />
+            <StackPanel Spacing="8" Visibility="{x:Bind svc:Fn.Vis(Transfers.HasItems), Mode=OneWay}">
+                <TextBlock Text="Transfers" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <ItemsControl ItemsSource="{x:Bind Transfers.Recent}" ItemTemplate="{StaticResource TransferRow}" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Footer, like Windows' own Quick Settings: the connection on the left, places to go on the right -->
+        <Border Padding="20,8,12,8" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <Grid ColumnSpacing="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{x:Bind Shell.LinkBadge, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="1" Style="{StaticResource FooterButton}" Click="Received_Click" ToolTipService.ToolTip="Received files" AutomationProperties.Name="Received files"><FontIcon Glyph="&#xE896;" FontSize="15" /></Button>
+                <Button Grid.Column="2" Style="{StaticResource FooterButton}" Click="Transfers_Click" ToolTipService.ToolTip="All transfers" AutomationProperties.Name="All transfers"><FontIcon Glyph="&#xE8AB;" FontSize="15" /></Button>
+                <Button Grid.Column="3" Style="{StaticResource FooterButton}" Click="OpenApp_Click" ToolTipService.ToolTip="Open AirBridge" AutomationProperties.Name="Open AirBridge"><FontIcon Glyph="&#xE8A7;" FontSize="15" /></Button>
+                <Button Grid.Column="4" Style="{StaticResource FooterButton}" Click="Settings_Click" ToolTipService.ToolTip="Settings" AutomationProperties.Name="Settings"><FontIcon Glyph="&#xE713;" FontSize="15" /></Button>
+            </Grid>
+        </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

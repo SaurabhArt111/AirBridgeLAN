@@ -196,18 +196,19 @@ internal sealed class ReceiveSession
                     Job = _job, PeerName = _job.PeerName, PeerOs = Clean(_hello.Os, 64, ""), PeerAddress = _job.PeerAddress,
                     PeerMac = ArpHelper.TryResolveMac(_remote.Address), Fingerprint = _peerFp, PairingCode = code,
                     FileCount = req.Files.Count, TotalBytes = total, PeerIsTrusted = false,
-                    SampleNames = req.Files.Take(5).Select(f => f.Path).ToList(),
+                    SampleNames = req.Files.Take(5).Select(f => f.Path).ToList(), Items = IncomingItem.Summarize(req.Files.Select(f => (f.Path, f.Size))),
                 };
                 _job.PeerMac = request.PeerMac;
                 try { decision = await handler(request).WaitAsync(TimeSpan.FromMinutes(2), ct).ConfigureAwait(false); }
                 catch (TimeoutException) { decision = new ApprovalResult(false); }
             }
 
-            _svc.Audit.UpsertPeer(new PeerRecord
+            var record = new PeerRecord
             {
                 DeviceId = _job.PeerDeviceId ?? "", Hostname = _job.PeerName, Ip = _job.PeerAddress, Mac = _job.PeerMac,
                 Os = Clean(_hello.Os, 64, ""), Fingerprint = _peerFp,
-            });
+            };
+            if (decision is { Accepted: true, RememberDevice: true }) _svc.Audit.Trust(record); else _svc.Audit.UpsertPeer(record);
             if (!decision.Accepted)
             {
                 _svc.Audit.Log(new AuditEntry { Category = AuditCategory.Security, Action = "PairingDeclined", Status = "Warning",
@@ -215,7 +216,6 @@ internal sealed class ReceiveSession
                 await Decline("The receiver declined the transfer.", ct).ConfigureAwait(false);
                 return;
             }
-            if (decision.RememberDevice) _svc.Audit.SetTrusted(_peerFp, true);
             _svc.Audit.Log(new AuditEntry { Category = AuditCategory.Security, Action = "PairingAccepted",
                 Summary = $"Accepted transfer from {_job.PeerName} ({_job.PeerAddress}); code {code}{(trusted ? " (trusted device)" : "")}{(decision.RememberDevice ? "; device remembered" : "")}.",
                 PeerName = _job.PeerName, PeerIp = _job.PeerAddress, PeerMac = _job.PeerMac, PeerDeviceId = _job.PeerDeviceId });

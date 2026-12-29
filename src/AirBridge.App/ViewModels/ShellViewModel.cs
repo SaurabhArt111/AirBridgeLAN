@@ -13,7 +13,8 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly TransferModeController _controller;
     private readonly IUiDispatcher _ui;
     private readonly SettingsStore _settings;
-    private readonly Timer _clock;
+    private readonly Timer _clock, _network;
+    private bool _watched;
 
     public ObservableCollection<ChangeLine> AppliedChanges { get; } = new();
     public ObservableCollection<AdapterCandidate> Adapters { get; } = new();
@@ -30,6 +31,14 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty] private string _localIpText = "";
     [ObservableProperty] private string _subnetText = "";
     [ObservableProperty] private string _linkBadge = "";
+    /// <summary>"Ethernet, 192.168.137.21"</summary>
+    [ObservableProperty] private string _linkDetail = "";
+    /// <summary>"about 12 MB/s"</summary>
+    [ObservableProperty] private string _linkRate = "";
+    [ObservableProperty] private string _linkGlyph = "\uE839";
+    [ObservableProperty] private bool _isSlowLink;
+    /// <summary>No cable and no Wi-Fi.</summary>
+    [ObservableProperty] private bool _isOffline;
     /// <summary>What the active link can deliver in MB/s, in plain words.</summary>
     [ObservableProperty] private string _speedHint = "";
     [ObservableProperty] private string _autoRevertText = "";
@@ -46,16 +55,43 @@ public sealed partial class ShellViewModel : ObservableObject
     {
         _controller = controller; _ui = ui; _settings = settings;
         _controller.Changed += () => _ui.Post(Refresh);
-        _clock = new Timer(_ => _ui.Post(UpdateCountdown), null, 1000, 1000);
+        _clock = new Timer(_ => _ui.Post(UpdateCountdown), null, Timeout.Infinite, Timeout.Infinite);
+        // Plugging in a cable or joining a Wi-Fi shows up by itself.
+        _network = new Timer(_ => _ui.Post(OnNetworkChanged), null, Timeout.Infinite, Timeout.Infinite);
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (_, _) => _network.Change(1500, Timeout.Infinite);
         Refresh();
+    }
+
+    /// <summary>Somebody can see the countdown; otherwise nothing has to tick.</summary>
+    public bool IsWatched
+    {
+        get => _watched;
+        set
+        {
+            if (_watched == value) return;
+            _watched = value;
+            SetClock();
+            UpdateCountdown();
+            OnPropertyChanged(nameof(IsWatched));
+        }
+    }
+
+    private void SetClock()
+    {
+        int ms = _watched && IsActive ? 1000 : Timeout.Infinite;
+        _clock.Change(ms, ms);
     }
 
     // ------------------------------------------------------------------------------------ commands
 
     [RelayCommand(CanExecute = nameof(CanStart))]
-    private async Task ActivateAsync()
+    private Task ActivateAsync() => StartAsync();
+
+    public async Task StartAsync()
     {
         ShowRecoveryNotice = false;
+        RefreshAdapters();
+        if (IsOffline) { _controller.DismissError(); Refresh(); return; }          // say so without asking for permission first
         await _controller.ActivateAsync(SelectedAdapter?.Id).ConfigureAwait(true);
         Refresh();
     }
@@ -80,6 +116,15 @@ public sealed partial class ShellViewModel : ObservableObject
         foreach (var a in list) Adapters.Add(a);
         HasMultipleAdapters = Adapters.Count > 1;
         SelectedAdapter = Adapters.FirstOrDefault(a => a.Id == keep) ?? Adapters.FirstOrDefault();
+        IsOffline = Adapters.Count == 0;
+    }
+
+    private void OnNetworkChanged()
+    {
+        if (IsActive || IsBusy) return;
+        bool was = IsOffline;
+        RefreshAdapters();
+        if (was && !IsOffline && _controller.State == TransferModeState.Default) _controller.DismissError();       // the reason is gone
     }
 
     // ------------------------------------------------------------------------------------ state → UI
@@ -106,7 +151,12 @@ public sealed partial class ShellViewModel : ObservableObject
         LocalIpText = a?.LocalIp ?? "";
         SubnetText = a?.SubnetCidr ?? "";
         LinkBadge = a?.LinkText ?? "";
+        LinkDetail = a == null ? "" : $"{a.AdapterName}, {a.LocalIp}";
+        LinkRate = a == null ? "" : LinkInfo.RateText(a.Kind, a.LinkSpeedBps);
+        LinkGlyph = a?.Kind == LinkKind.WiFi ? "\uE701" : "\uE839";
+        IsSlowLink = a != null && LinkInfo.IsSlow(a.Kind, a.LinkSpeedBps);
         SpeedHint = a == null ? "" : LinkInfo.SpeedHint(a.Kind, a.LinkSpeedBps);
+        SetClock();
 
         ErrorMessage = _controller.LastError ?? "";
         HasError = !string.IsNullOrEmpty(ErrorMessage);
@@ -149,7 +199,7 @@ public sealed partial class ShellViewModel : ObservableObject
             rs.ChangedCategory ? "Private" : "unchanged"));
         AppliedChanges.Add(new ChangeLine("Firewall", "no AirBridge rules",
             rs.CreatedFirewallRules.Count == 0 ? "-" :
-            $"{rs.CreatedFirewallRules.Count} temporary allow rules (TCP {_settings.Current.TransferPort}, UDP {_settings.Current.DiscoveryPort}{(_settings.Current.PhonesEnabled ? $", phones {_settings.Current.PhonesPort}" : "")}) for this subnet only"));
+            $"{rs.CreatedFirewallRules.Count} temporary allow rules (TCP {_settings.Current.TransferPort}, UDP {_settings.Current.DiscoveryPort}{(_settings.Current.PhonesEnabled ? $", phones {_settings.Current.PhonesPort}" : "")}{(_settings.Current.QuickShareEnabled ? $", Quick Share {_settings.Current.QuickSharePort}" : "")}, page {_settings.Current.PagePort}) for this subnet only"));
     }
 
     private void UpdateCountdown()

@@ -30,8 +30,20 @@ public sealed class IncomingTransferRequest
     public PeerKind Kind { get; init; }
     /// <summary>False when the device cannot prove its identity, so "remember" would be worthless.</summary>
     public bool CanRemember { get; init; } = true;
+    /// <summary>What was selected on the other side: whole folders and single files.</summary>
+    public IReadOnlyList<IncomingItem> Items { get; init; } = Array.Empty<IncomingItem>();
     /// <summary>A phone sent a message instead of files: this is the message.</summary>
     public string? Text { get; init; }
+}
+
+/// <summary>One line in the accept question: a folder with everything in it, or a file.</summary>
+public sealed record IncomingItem(string Name, bool IsFolder, int Files, long Bytes)
+{
+    public static IReadOnlyList<IncomingItem> Summarize(IEnumerable<(string Path, long Size)> files) =>
+        files.Select(f => (Path: f.Path.Replace('\\', '/').TrimStart('/'), f.Size))
+            .GroupBy(f => f.Path.Split('/')[0], StringComparer.OrdinalIgnoreCase)
+            .Select(g => new IncomingItem(g.Key, g.Any(f => f.Path.Contains('/')), g.Count(), g.Sum(f => f.Size)))
+            .OrderByDescending(i => i.IsFolder).ThenByDescending(i => i.Bytes).ToList();
 }
 
 public sealed record ApprovalResult(bool Accepted, bool RememberDevice = false);
@@ -65,6 +77,10 @@ public sealed class FileTransferService : IAsyncDisposable
 
     /// <summary>Handles devices that speak the LocalSend protocol.</summary>
     internal LocalSendService? Phones { get; set; }
+    /// <summary>Android phones.</summary>
+    internal QuickShare.QuickShareService? QuickShare { get; set; }
+    /// <summary>Phones that opened the page of this PC.</summary>
+    internal WebPage.WebPageService? Page { get; set; }
 
     public event Action<TransferJob>? JobAdded;
     public DateTime LastActivityUtc { get; private set; } = DateTime.UtcNow;
@@ -100,13 +116,23 @@ public sealed class FileTransferService : IAsyncDisposable
     /// <summary>Sends a piece of text or a link.</summary>
     public TransferJob SendText(PeerEndpoint peer, string text)
     {
-        if (peer.Kind == PeerKind.LocalSend) return Phones!.SendText(peer, text);
-        return Send(peer, new[] { Outbox.WriteText(text) }, isText: true);
+        return peer.Kind switch
+        {
+            PeerKind.LocalSend => Phones!.SendText(peer, text),
+            PeerKind.QuickShare => QuickShare!.SendText(peer, text),
+            PeerKind.Browser => Page!.SendText(peer, text),
+            _ => Send(peer, new[] { Outbox.WriteText(text) }, isText: true),
+        };
     }
 
     private TransferJob Send(PeerEndpoint peer, IReadOnlyList<string> paths, bool isText)
     {
-        if (peer.Kind == PeerKind.LocalSend) return Phones!.Send(peer, paths);
+        switch (peer.Kind)
+        {
+            case PeerKind.LocalSend: return Phones!.Send(peer, paths);
+            case PeerKind.QuickShare: return QuickShare!.Send(peer, paths);
+            case PeerKind.Browser: return Page!.Send(peer, paths);
+        }
         var job = new TransferJob
         {
             Direction = TransferDirection.Send, PeerName = peer.Name, PeerAddress = peer.Address.ToString(),
@@ -295,7 +321,7 @@ public sealed class FileTransferService : IAsyncDisposable
         });
     }
 
-    internal bool IsTrusted(string fingerprint) => Settings.Current.AutoAcceptTrusted && Audit.IsTrusted(fingerprint);
+    internal bool IsTrusted(string fingerprint) => Audit.IsTrusted(fingerprint);
 
     public async ValueTask DisposeAsync() => await StopListeningAsync().ConfigureAwait(false);
 }

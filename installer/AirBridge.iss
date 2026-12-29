@@ -16,7 +16,7 @@
 
 #define AppName "AirBridge LAN"
 #define AppExe  "AirBridge.exe"
-#define AppVer  "1.2.0"
+#define AppVer  "1.3.0"
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #define Integration "-NoProfile -ExecutionPolicy Bypass -File """"{app}\AirBridge-Integration.ps1"""" -Action "
 
@@ -49,7 +49,7 @@ UsedUserAreasWarning=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "contextmenu"; Description: "Add ""Send with &AirBridge"" to the right-click menu of files and folders"; GroupDescription: "Quick sending:"
-Name: "autostart"; Description: "&Start with Windows, hidden in the notification area (normal rights; Transfer Mode stays off)"; GroupDescription: "Quick sending:"; Flags: unchecked
+Name: "autostart"; Description: "&Start with Windows, hidden in the notification area (Ctrl+Alt+B opens it; Transfer Mode stays off)"; GroupDescription: "Quick sending:"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "AirBridge.ShellExt.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -79,6 +79,8 @@ Type: files; Name: "{app}\Microsoft.Win32.SystemEvents.dll"
 [Registry]
 ; Only removes the entry on uninstall; it is created by the app for the user who wants it.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "AirBridge LAN"; ValueType: none; Flags: uninsdeletevalue
+; Name and icon that Windows keeps for our notifications.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\AirBridgeLAN.App"; ValueType: none; Flags: uninsdeletekey dontcreatekey
 
 [UninstallRun]
 Filename: "{#PS}"; Parameters: "{#Integration}RemoveAll"; Flags: runhidden waituntilterminated; RunOnceId: "AirBridgeIntegration"

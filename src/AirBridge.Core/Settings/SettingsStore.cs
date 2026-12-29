@@ -4,6 +4,9 @@ namespace AirBridge.Core.Settings;
 
 public sealed class AppSettings
 {
+    /// <summary>Which defaults the file was written with; see <see cref="Upgrade"/>.</summary>
+    public int Version { get; set; }
+
     public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
 
     /// <summary>"Default" (follow Windows), "Light" or "Dark".</summary>
@@ -24,15 +27,17 @@ public sealed class AppSettings
     public bool AutoTuneStreams { get; set; } = true;
 
     /// <summary>The window's X hides AirBridge in the notification area instead of quitting.</summary>
-    public bool CloseToTray { get; set; } = false;
+    public bool CloseToTray { get; set; } = true;
+    /// <summary>The "AirBridge keeps running here" hint was shown.</summary>
+    public bool TrayHintShown { get; set; }
+
+    /// <summary>Windows notification at the end of a transfer.</summary>
+    public bool Notifications { get; set; } = true;
 
     /// <summary>"Send with AirBridge" in the right-click menu also turns Transfer Mode on.</summary>
     public bool AutoStartOnShellSend { get; set; } = true;
 
     public int ChunkSizeMiB { get; set; } = 4;
-
-    /// <summary>Skip the accept prompt for devices that were previously marked as trusted.</summary>
-    public bool AutoAcceptTrusted { get; set; } = false;
 
     /// <summary>Always give the adapter the dedicated transfer address, even if it already has a usable one.</summary>
     public bool ForceTransferSubnet { get; set; } = false;
@@ -43,6 +48,12 @@ public sealed class AppSettings
     public int PhonesPort { get; set; } = 53317;
     /// <summary>Optional: phones must enter this before the accept prompt even appears.</summary>
     public string PhonesPin { get; set; } = "";
+
+    // ---- Android's built-in Quick Share, and the page for phones without any app
+
+    public bool QuickShareEnabled { get; set; } = true;
+    public int QuickSharePort { get; set; } = 45610;
+    public int PagePort { get; set; } = 45612;
 
     // ---- receiving
 
@@ -62,6 +73,13 @@ public sealed class AppSettings
 
     public string LastHelperReport { get; set; } = "";
 
+    /// <summary>1.3 closes to the notification area unless the person decides otherwise from then on.</summary>
+    internal void Upgrade()
+    {
+        if (Version < 3) CloseToTray = true;
+        Version = 3;
+    }
+
     public void Normalize()
     {
         TransferPort = Math.Clamp(TransferPort, 1024, 65535);
@@ -69,6 +87,12 @@ public sealed class AppSettings
         if (DiscoveryPort == TransferPort) DiscoveryPort = TransferPort == 65535 ? 65534 : TransferPort + 1;
         PhonesPort = Math.Clamp(PhonesPort, 1024, 65535);
         if (PhonesPort == TransferPort || PhonesPort == DiscoveryPort) PhonesPort = 53317;
+        QuickSharePort = Math.Clamp(QuickSharePort, 1024, 65535);
+        PagePort = Math.Clamp(PagePort, 1024, 65535);
+        // Every service needs a port of its own.
+        var taken = new HashSet<int> { TransferPort, DiscoveryPort, PhonesPort };
+        while (!taken.Add(QuickSharePort)) QuickSharePort = QuickSharePort == 65535 ? 45610 : QuickSharePort + 1;
+        while (!taken.Add(PagePort)) PagePort = PagePort == 65535 ? 45612 : PagePort + 1;
         PhonesPin = new string((PhonesPin ?? "").Where(char.IsAsciiLetterOrDigit).Take(12).ToArray());
         if (ReceiveFrom is not ("Everyone" or "Trusted" or "Nobody")) ReceiveFrom = "Everyone";
         ParallelStreams = Math.Clamp(ParallelStreams, 1, 16);
@@ -97,6 +121,7 @@ public sealed class SettingsStore
                 store.Current = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(AppPaths.SettingsFile)) ?? new();
         }
         catch { store.Current = new AppSettings(); }
+        store.Current.Upgrade();
         store.Current.Normalize();
         store.Save(raiseChanged: false);   // persists the generated DeviceId on first run
         return store;

@@ -70,7 +70,7 @@ public sealed class DropWindow
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
             var items = await e.DataView.GetStorageItemsAsync();
             AppServices.Hub.SetPending(items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList());
-            if (AppServices.Hub.HasPending) App.Flyout!.Show();                    // choose the device there
+            if (AppServices.Hub.HasPending) App.Flyout.Show();                    // choose the device there
         }
         finally { deferral.Complete(); }
     }

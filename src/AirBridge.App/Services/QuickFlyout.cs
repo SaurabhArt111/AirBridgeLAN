@@ -14,7 +14,7 @@ namespace AirBridge.App.Services;
 /// </summary>
 public sealed class QuickFlyout
 {
-    private const int WidthDip = 372, MarginDip = 12, MinHeightDip = 240;
+    private const int WidthDip = 360, MarginDip = 12, MinHeightDip = 200;
 
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
@@ -76,6 +76,7 @@ public sealed class QuickFlyout
         GetCursorPos(out _anchor);                       // the monitor the person is working on
         if (!AppServices.Shell.IsActive) AppServices.Shell.RefreshAdapters();
         IsOpen = true;
+        PowerSaver.Update();
         Place();
         _appWindow.Show();
         _window.Activate();
@@ -87,6 +88,7 @@ public sealed class QuickFlyout
         if (!IsOpen) return;
         IsOpen = false; _hiddenAt = DateTime.UtcNow;
         _appWindow.Hide();
+        PowerSaver.Update();
     }
 
     /// <summary>Runs a modal native dialog without the panel closing underneath it.</summary>

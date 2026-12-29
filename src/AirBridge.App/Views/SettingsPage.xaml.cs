@@ -12,7 +12,12 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
-        Loaded += async (_, _) => await ViewModel.LoadIntegrationAsync();
+        Loaded += async (_, _) => { ViewModel.LoadRemembered(); await ViewModel.LoadIntegrationAsync(); };
+    }
+
+    private void Forget_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is PeerRecord device) ViewModel.Forget(device);
     }
 
     private void SaveReport_Click(object sender, RoutedEventArgs e)

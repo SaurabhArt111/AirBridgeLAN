@@ -29,13 +29,13 @@ public sealed partial class QuickPanel : UserControl
         ModeTile.IsChecked = Shell.IsActive;          // the click already flipped it; show the real state until that changes
     }
 
-    private static string[] PickFiles() => App.Flyout!.Hold(() => NativeDialogs.PickFiles(App.Flyout!.Hwnd));
+    private static string[] PickFiles() => App.Flyout.Hold(() => NativeDialogs.PickFiles(App.Flyout.Hwnd));
 
     private void SendFiles_Click(object sender, RoutedEventArgs e) => Choose(PickFiles());
 
     private void SendFolder_Click(object sender, RoutedEventArgs e)
     {
-        var folder = App.Flyout!.Hold(() => NativeDialogs.PickFolder(App.Flyout!.Hwnd, "Choose a folder to send"));
+        var folder = App.Flyout.Hold(() => NativeDialogs.PickFolder(App.Flyout.Hwnd, "Choose a folder to send"));
         if (folder != null) Choose(new[] { folder });
     }
 
@@ -63,7 +63,8 @@ public sealed partial class QuickPanel : UserControl
         if (Shell.ActivateCommand.CanExecute(null)) Shell.ActivateCommand.Execute(null);
     }
 
-    private void Drop_Click(object sender, RoutedEventArgs e) { CloseRequested?.Invoke(); App.Drop!.Toggle(); }
+    private async void Phone_Click(object sender, RoutedEventArgs e) { CloseRequested?.Invoke(); await QrDialog.ShowAsync(); }
+    private void Drop_Click(object sender, RoutedEventArgs e) { CloseRequested?.Invoke(); App.Drop.Toggle(); }
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenMain("settings");
 
     private void Received_Click(object sender, RoutedEventArgs e) => OpenMain("received");

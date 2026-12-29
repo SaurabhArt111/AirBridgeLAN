@@ -80,10 +80,17 @@
                          Title="Recovered from an unexpected end"
                          Message="Transfer Mode was still active when AirBridge last stopped (crash or power loss). Your network settings have been restored to their defaults." />
 
-                <InfoBar Grid.Row="1" Margin="24,0,24,8" Severity="Error" IsClosable="False"
-                         IsOpen="{x:Bind Shell.HasError, Mode=OneWay}"
-                         Title="Something needs your attention"
-                         Message="{x:Bind Shell.ErrorMessage, Mode=OneWay}" />
+                <StackPanel Grid.Row="1" Margin="24,0,24,0">
+                    <InfoBar Margin="0,0,0,8" Severity="Error" IsClosable="False"
+                             IsOpen="{x:Bind Shell.HasError, Mode=OneWay}"
+                             Title="Something needs your attention"
+                             Message="{x:Bind Shell.ErrorMessage, Mode=OneWay}" />
+                    <!-- Closes by itself as soon as Windows reports a connection -->
+                    <InfoBar Margin="0,0,0,8" Severity="Warning" IsClosable="False"
+                             IsOpen="{x:Bind Shell.IsOffline, Mode=OneWay}"
+                             Title="This PC is not connected"
+                             Message="Plug in a network cable or join a Wi-Fi; no internet is needed. This message goes away by itself when the connection is there." />
+                </StackPanel>
 
                 <Frame x:Name="ContentFrame" Grid.Row="2" />
             </Grid>

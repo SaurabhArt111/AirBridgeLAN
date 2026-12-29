@@ -13,7 +13,7 @@ namespace AirBridge.Core.LocalSend;
 /// app. Written from the published protocol description. Runs only while Transfer Mode is active, on the chosen adapter, HTTPS only.
 /// This file: finding devices and serving requests. Receiving is in <see cref="LocalSendReceive"/>, sending in <see cref="LocalSendSend"/>.
 /// </summary>
-public sealed class LocalSendService : IAsyncDisposable
+public sealed class LocalSendService : IAsyncDisposable, IUploadHost
 {
     private static readonly IPAddress Group = IPAddress.Parse("224.0.0.167");
     private static readonly TimeSpan PeerTtl = TimeSpan.FromSeconds(35);
@@ -43,6 +43,11 @@ public sealed class LocalSendService : IAsyncDisposable
     public Func<string, bool, Task<string?>>? PinHandler { get; set; }
 
     internal IPAddress LocalAddress => _local;
+    SettingsStore IUploadHost.Settings => Settings;
+    AuditDatabase IUploadHost.Audit => Audit;
+    FileTransferService IUploadHost.Transfer => Transfer;
+    IPAddress IUploadHost.LocalAddress => _local;
+    void IUploadHost.Forget(LocalSendReceive r) => Forget(r);
     public bool IsRunning => _cts is { IsCancellationRequested: false };
 
     public LocalSendService(SettingsStore settings, AuditDatabase audit, DeviceCertificate cert, DeviceIdentity self, FileTransferService transfer)

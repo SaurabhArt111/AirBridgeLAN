@@ -48,8 +48,8 @@ public sealed class FirewallService
         return snap;
     }
 
-    /// <summary>Allow inbound TCP (transfer) and UDP (discovery), plus the phone port if wanted - only from the given subnets, only to this exe.</summary>
-    public List<string> CreateRules(int transferPort, int discoveryPort, int? localSendPort, IEnumerable<string> remoteSubnets)
+    /// <summary>Allow inbound TCP (transfer) and UDP (discovery), plus the ports for phones if wanted - only from the given subnets, only to this exe.</summary>
+    public List<string> CreateRules(int transferPort, int discoveryPort, int? localSendPort, int? quickSharePort, int? pagePort, IEnumerable<string> remoteSubnets)
     {
         string remote = string.Join(",", remoteSubnets);
         dynamic policy = NewPolicy();
@@ -81,6 +81,13 @@ public sealed class FirewallService
             Add(TcpRuleName(phones), ProtoTcp, phones, "Temporary: files from phones and other LocalSend devices. Removed when Transfer Mode stops.");
             Add(UdpRuleName(phones), ProtoUdp, phones, "Temporary: finding phones and other LocalSend devices. Removed when Transfer Mode stops.");
         }
+        if (quickSharePort is { } android)
+        {
+            Add(TcpRuleName(android), ProtoTcp, android, "Temporary: files from Android phones (Quick Share). Removed when Transfer Mode stops.");
+            Add(UdpRuleName(5353), ProtoUdp, 5353, "Temporary: finding Android phones (multicast DNS). Removed when Transfer Mode stops.");
+        }
+        if (pagePort is { } page)
+            Add(TcpRuleName(page), ProtoTcp, page, "Temporary: the page for phones without an app. Removed when Transfer Mode stops.");
         return created;
     }
 

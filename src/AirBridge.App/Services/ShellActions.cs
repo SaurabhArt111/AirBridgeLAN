@@ -20,6 +20,15 @@ public static class ShellActions
         if (File.Exists(path) || Directory.Exists(path)) Explorer($"/select,\"{path}\"");
     }
 
+    /// <summary>The folder a transfer went to, with its first item selected.</summary>
+    public static void ShowReceived(TransferJob? job)
+    {
+        string root = AppServices.Settings.Current.DownloadFolder;
+        string first = job?.Files.FirstOrDefault()?.Path.Split('/')[0] ?? "";
+        string path = Path.Combine(root, first);
+        if (first.Length > 0 && ReceivedFolder.IsInside(root, path) && (File.Exists(path) || Directory.Exists(path))) Reveal(path); else OpenAsUser(root);
+    }
+
     /// <summary>Web links only: a received text must not be able to start anything else.</summary>
     public static bool IsWebLink(string text, out Uri link) =>
         Uri.TryCreate(text.Trim(), UriKind.Absolute, out link!) && (link.Scheme == Uri.UriSchemeHttps || link.Scheme == Uri.UriSchemeHttp);

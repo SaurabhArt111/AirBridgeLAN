@@ -137,6 +137,27 @@ public static class LinkInfo
     /// <summary>Best payload rate a wired link can deliver, in MB/s (Ethernet + IP + TCP + TLS overhead is about 6 %).</summary>
     public static double MaxMBps(long bps) => bps / 8.0 * 0.94 / 1_000_000;
 
+    public static string RateText(LinkKind kind, long bps)
+    {
+        if (bps <= 0) return "";
+        double max = MaxMBps(bps) * (kind == LinkKind.WiFi ? 0.6 : 1);
+        return $"{(kind == LinkKind.WiFi ? "up to" : "about")} {(max >= 1000 ? $"{max / 1000:0.0} GB/s" : $"{max:0} MB/s")}";
+    }
+
+    public static bool IsSlow(LinkKind kind, long bps) => bps > 0 && bps < (kind == LinkKind.WiFi ? 200_000_000 : 1_000_000_000);
+
+    /// <summary>
+    /// Both ends of a cable run at the speed of the slower one. If the other PC reports a slow adapter, that is the thing to replace.
+    /// </summary>
+    public static string SlowPeerHint(string name, string link)
+    {
+        var parts = link.Split(' ');
+        if (parts.Length < 3 || parts[1] != "Mbps" || !double.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out double mbps) || mbps >= 1000) return "";
+        bool usb = link.Contains("USB", StringComparison.Ordinal);
+        return $"{name} is connected at {mbps:0} Mbps{(usb ? " through its USB network adapter" : "")}, which limits both PCs to about {MaxMBps((long)(mbps * 1e6)):0} MB/s. " +
+               (usb ? "A USB 3 gigabit adapter there would be up to ten times faster." : "Try a Cat 5e or better cable, or another port.");
+    }
+
     /// <summary>One sentence that turns the "Gbps" on the box into the "MB/s" people see while copying.</summary>
     public static string SpeedHint(LinkKind kind, long bps)
     {

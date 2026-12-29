@@ -37,7 +37,7 @@ rem ---- find Visual Studio's MSBuild (.NET 10 needs Visual Studio 2026 = 18.x; 
 set "PF86=%ProgramFiles(x86)%"
 set "VSWHERE=%PF86%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VSPATH="
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "[18.0,)" -requires Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -version [18.0,^) -requires Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
 if not defined VSPATH goto no_vs
 set "MSBUILD=%VSPATH%\MSBuild\Current\Bin\MSBuild.exe"
 if not exist "%MSBUILD%" goto no_vs

@@ -16,6 +16,27 @@ public sealed partial class PeerViewModel : ObservableObject
     [ObservableProperty] private string _linkGlyph = "";
     /// <summary>Files that are dropped or browsed go here without asking.</summary>
     [ObservableProperty] private bool _isFavorite;
+    /// <summary>Second line under the name: the connection, or what is going on.</summary>
+    [ObservableProperty] private string _status = "";
+    /// <summary>Everything else, for the tooltip and the menu.</summary>
+    [ObservableProperty] private string _details = "";
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isWaiting;
+    [ObservableProperty] private double _progress;
+
+    public void ShowJob(TransferJob? j)
+    {
+        IsBusy = j != null;
+        IsWaiting = j?.Status is TransferStatus.Preparing or TransferStatus.Connecting or TransferStatus.WaitingForAccept;
+        Progress = j is { TotalBytes: > 0 } ? Math.Min(100, j.TransferredBytes * 100.0 / j.TotalBytes) : 0;
+        Status = j == null ? Link : j.Status switch
+        {
+            TransferStatus.WaitingForAccept => j.Direction == TransferDirection.Send ? "Waiting for them" : "Waiting for you",
+            TransferStatus.Transferring => $"{Progress:0} %, {Fmt.Rate(j.SpeedBytesPerSec)}",
+            TransferStatus.Paused => "Paused",
+            _ => "Connecting…",
+        };
+    }
 
     public PeerViewModel(Peer p) { DeviceId = p.DeviceId; Model = p; Update(p); }
 
@@ -24,7 +45,9 @@ public sealed partial class PeerViewModel : ObservableObject
         Model = p;
         Name = p.Name; Os = p.Os; Address = p.Address.ToString(); Link = p.LinkDescription;
         Initials = MakeInitials(p.Name);
-        LinkGlyph = p.Kind == PeerKind.LocalSend ? (p.DeviceType == "mobile" ? "\uE8EA" : "\uE977") : p.LinkDescription.StartsWith("Wi-Fi", StringComparison.OrdinalIgnoreCase) ? "" : "";
+        LinkGlyph = p.Kind != PeerKind.AirBridge ? (p.DeviceType == "mobile" ? "\uE8EA" : "\uE977") : p.LinkDescription.StartsWith("Wi-Fi", StringComparison.OrdinalIgnoreCase) ? "\uE701" : "\uE839";
+        Details = string.Join("\n", new[] { p.Name, p.Os, p.LinkDescription, Address }.Where(x => x.Length > 0).Distinct());
+        if (!IsBusy) Status = Link;
     }
 
     private static string MakeInitials(string name)
@@ -41,6 +64,8 @@ public sealed partial class TransferHubViewModel : ObservableObject
 {
     private readonly PeerDiscoveryService _discovery;
     private readonly LocalSendService _phones;
+    private readonly QuickShareService _quickShare;
+    private readonly WebPageService _page;
     private readonly FileTransferService _transfer;
     private readonly SettingsStore _settings;
     private readonly IUiDispatcher _ui;
@@ -59,17 +84,38 @@ public sealed partial class TransferHubViewModel : ObservableObject
     /// <summary>Advice that appears when nothing was found for a while.</summary>
     [ObservableProperty] private string _searchHint = "";
     private string? _pendingText;
+    /// <summary>Devices that found no seat on the radar.</summary>
+    public ObservableCollection<PeerViewModel> MorePeers { get; } = new();
+    [ObservableProperty] private bool _hasMorePeers;
+    /// <summary>Which end of the cable is slow, and what to do about it.</summary>
+    [ObservableProperty] private string _linkAdvice = "";
+    /// <summary>The page for phones without an app is being served.</summary>
+    [ObservableProperty] private bool _isPageOpen;
 
     public event Action? TransferStarted;
 
-    public TransferHubViewModel(ShellViewModel shell, PeerDiscoveryService discovery, LocalSendService phones, FileTransferService transfer, SettingsStore settings, IUiDispatcher ui)
+    public TransferHubViewModel(ShellViewModel shell, PeerDiscoveryService discovery, LocalSendService phones, QuickShareService quickShare, WebPageService page, FileTransferService transfer, SettingsStore settings, IUiDispatcher ui)
     {
-        Shell = shell; _discovery = discovery; _phones = phones; _transfer = transfer; _settings = settings; _ui = ui;
+        Shell = shell; _discovery = discovery; _phones = phones; _quickShare = quickShare; _page = page; _transfer = transfer; _settings = settings; _ui = ui;
         _phones.PeersChanged += () => _ui.Post(SyncPeers);
         _discovery.PeersChanged += () => _ui.Post(SyncPeers);
+        _quickShare.PeersChanged += () => _ui.Post(SyncPeers);
+        _page.Changed += () => _ui.Post(() => { IsPageOpen = _page.IsOpen; SyncPeers(); });
+        _transfer.JobAdded += job =>
+        {
+            int pending = 0;
+            void Show()
+            {
+                if (Interlocked.Exchange(ref pending, 1) == 1) return;
+                _ui.Post(() => { Interlocked.Exchange(ref pending, 0); ShowJobs(); });
+            }
+            job.Updated += _ => Show();
+            Show();
+        };
         Shell.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(ShellViewModel.IsActive)) { IsSearching = Shell.IsActive && !HasPeers; if (!Shell.IsActive) SyncPeers(); }
+            if (e.PropertyName is nameof(ShellViewModel.IsActive)) { PowerSaver.Update(); IsSearching = Shell.IsActive && !HasPeers; SyncPeers(); }
+            if (e.PropertyName is nameof(ShellViewModel.SpeedHint)) SyncPeers();
         };
     }
 
@@ -92,7 +138,8 @@ public sealed partial class TransferHubViewModel : ObservableObject
     {
         // A PC with AirBridge answers both ways; show it once, with the faster and resumable protocol.
         var pcs = _discovery.Peers;
-        var current = pcs.Concat(_phones.Peers.Where(p => pcs.All(c => !string.Equals(c.Fingerprint, p.Fingerprint, StringComparison.OrdinalIgnoreCase)))).ToList();
+        var current = pcs.Concat(_phones.Peers.Where(p => pcs.All(c => !string.Equals(c.Fingerprint, p.Fingerprint, StringComparison.OrdinalIgnoreCase))))
+            .Concat(_quickShare.Peers.Where(p => pcs.All(c => !c.Address.Equals(p.Address)))).Concat(_page.Peers).ToList();
         // Remove vanished peers, update known ones in place (keeps the UI from flickering), add new ones.
         foreach (var gone in Peers.Where(p => current.All(c => c.DeviceId != p.DeviceId)).ToList()) Peers.Remove(gone);
         foreach (var p in current)
@@ -102,8 +149,33 @@ public sealed partial class TransferHubViewModel : ObservableObject
         }
         foreach (var p in Peers) p.IsFavorite = p.DeviceId == _settings.Current.FavoriteDeviceId;
         HasPeers = Peers.Count > 0;
+        var more = Peers.Skip(Controls.RadarView.Seats).ToList();
+        if (!more.SequenceEqual(MorePeers)) { MorePeers.Clear(); foreach (var p in more) MorePeers.Add(p); }
+        HasMorePeers = more.Count > 0;
         IsSearching = Shell.IsActive && !HasPeers;
+        LinkAdvice = Shell.IsActive && Shell.LinkGlyph != "\uE701" && Peers.Where(p => p.Model.Kind == PeerKind.AirBridge).Select(p => LinkInfo.SlowPeerHint(p.Name, p.Link)).FirstOrDefault(h => h.Length > 0) is { } hint
+            ? hint : Shell.IsSlowLink ? Shell.SpeedHint : "";
+        ShowJobs();
     }
+
+    /// <summary>Progress around the avatars.</summary>
+    private void ShowJobs()
+    {
+        if (Peers.Count == 0) return;
+        var active = _transfer.Jobs.Where(j => j.IsActive).ToList();
+        foreach (var p in Peers) p.ShowJob(active.LastOrDefault(j => j.PeerDeviceId == p.DeviceId || j.PeerDeviceId == null && j.Kind == p.Model.Kind && j.PeerAddress == p.Address));
+    }
+
+    /// <summary>Starts serving the page for phones. Returns the reason if that is not possible.</summary>
+    public string OpenPage()
+    {
+        if (_page.IsOpen) return "";
+        try { _page.Open(_settings.Current.PagePort, System.Net.IPAddress.Parse(Shell.LocalIpText)); return ""; }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or FormatException) { return $"The page could not be opened: port {_settings.Current.PagePort} is in use on this PC. Change it in Settings."; }
+    }
+
+    [RelayCommand]
+    private Task ClosePageAsync() => _page.StopAsync();
 
     public void ToggleFavorite(PeerViewModel peer)
     {
@@ -127,7 +199,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         await _phones.ProbeAsync(address).ConfigureAwait(true);
         for (int i = 0; i < 6 && !Found(); i++) await Task.Delay(500).ConfigureAwait(true);
         Message = Found() ? "" :
-            $"No answer from {address}. Is Transfer Mode (or the LocalSend app) open there, on the same network? This network may also keep its devices apart.";
+            $"No answer from {address}. Is Transfer Mode on there (or LocalSend open), in the same network? This network may also keep its devices apart.";
     }
 
     // ------------------------------------------------------------------------------------ sending

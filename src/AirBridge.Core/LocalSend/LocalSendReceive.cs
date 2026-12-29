@@ -4,6 +4,16 @@ using System.Security.Cryptography;
 
 namespace AirBridge.Core.LocalSend;
 
+/// <summary>What a receive session needs around it.</summary>
+internal interface IUploadHost
+{
+    SettingsStore Settings { get; }
+    AuditDatabase Audit { get; }
+    FileTransferService Transfer { get; }
+    IPAddress LocalAddress { get; }
+    void Forget(LocalSendReceive session);
+}
+
 /// <summary>One incoming transfer from a phone: ask the person, then store the files that are uploaded one by one.</summary>
 internal sealed class LocalSendReceive
 {
@@ -16,7 +26,7 @@ internal sealed class LocalSendReceive
         public int Busy;
     }
 
-    private readonly LocalSendService _svc;
+    private readonly IUploadHost _svc;
     private readonly LsPrepareRequest _request;
     private readonly string _proven;                          // fingerprint of the client certificate, "" if none
     private readonly TransferJob _job;
@@ -31,14 +41,14 @@ internal sealed class LocalSendReceive
     public bool IsWaiting => _job.Status is TransferStatus.Preparing or TransferStatus.WaitingForAccept;
     public bool IsOver => _job.IsFinished;
 
-    public LocalSendReceive(LocalSendService svc, LsPrepareRequest request, IPAddress remote, string proven)
+    public LocalSendReceive(IUploadHost svc, LsPrepareRequest request, IPAddress remote, string proven, PeerKind kind = PeerKind.LocalSend)
     {
         _svc = svc; _request = request; Remote = remote;
         // A certificate that does not belong to the claimed identity proves nothing about it.
         _proven = string.Equals(proven, request.Info?.Fingerprint, StringComparison.OrdinalIgnoreCase) ? proven : "";
         _job = new TransferJob
         {
-            Direction = TransferDirection.Receive, Kind = PeerKind.LocalSend, PeerName = Ls.Clean(request.Info?.Alias, 48, remote.ToString()),
+            Direction = TransferDirection.Receive, Kind = kind, PeerName = Ls.Clean(request.Info?.Alias, 48, remote.ToString()),
             PeerAddress = remote.ToString(), PeerFingerprint = _proven, PeerDeviceId = _proven.Length > 0 ? "ls:" + _proven : null,
         };
         _job.CancelHook = () => { End(TransferStatus.Cancelled, null); return Task.CompletedTask; };
@@ -93,12 +103,7 @@ internal sealed class LocalSendReceive
             var list = new List<FileProgress>();
             foreach (var (id, f) in files)
             {
-                string name = SafePath.Clean(f.FileName ?? "file");
-                if (settings.SortReceived) name = ReceivedFolder.Sorted(name);
-                string path = SafePath.Resolve(root, name) ?? throw new HttpProblem(400, "Invalid file name");
-                path = SafePath.UniqueName(path);
-                for (int i = 1; !used.Add(path); i++)                       // several "image.jpg" in one go are normal on phones
-                    path = SafePath.UniqueName(Path.Combine(Path.GetDirectoryName(path)!, $"{Path.GetFileNameWithoutExtension(path)} ({i}){Path.GetExtension(path)}"));
+                string path = IncomingFiles.Allocate(root, f.FileName ?? "file", settings.SortReceived, used) ?? throw new HttpProblem(400, "Invalid file name");
                 var p = new FileProgress { Id = list.Count, Path = Path.GetRelativePath(root, path).Replace('\\', '/'), Size = f.Size };
                 list.Add(p);
                 _slots[id] = new Slot
@@ -114,25 +119,22 @@ internal sealed class LocalSendReceive
         }
         _job.SetStatus(TransferStatus.WaitingForAccept);
 
-        try
+        if (!IncomingFiles.HasRoom(root, total))
         {
-            if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!).AvailableFreeSpace < total + 64L * 1024 * 1024)
-            {
-                End(TransferStatus.Declined, "Not enough free disk space.");
-                throw new HttpProblem(403, "Not enough disk space");
-            }
+            End(TransferStatus.Declined, "Not enough free disk space.");
+            throw new HttpProblem(403, "Not enough disk space");
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { /* network share: find out while writing */ }
 
         ApprovalResult decision = new(false);
-        if (trusted && settings.AutoAcceptTrusted && text == null) decision = new(true);
+        if (trusted && text == null) decision = new(true);
         else if (_svc.Transfer.ApprovalHandler is { } ask)
         {
             var answer = ask(new IncomingTransferRequest
             {
-                Job = _job, Kind = PeerKind.LocalSend, PeerName = _job.PeerName, PeerOs = Ls.Clean(_request.Info?.DeviceModel, 32, ""), PeerAddress = _job.PeerAddress,
+                Job = _job, Kind = _job.Kind, PeerName = _job.PeerName, PeerOs = Ls.Clean(_request.Info?.DeviceModel, 32, ""), PeerAddress = _job.PeerAddress,
                 Fingerprint = _proven, PairingCode = "", CanRemember = _proven.Length > 0, PeerIsTrusted = trusted, FileCount = files.Count, TotalBytes = text != null ? only!.Size : total,
                 SampleNames = _job.Files.Take(5).Select(f => f.Path).ToList(), Text = text,
+                Items = text != null ? Array.Empty<IncomingItem>() : IncomingItem.Summarize(files.Values.Select(f => (SafePath.Clean(f.FileName ?? "file"), f.Size))),
             });
             // The phone may give up while the question is on screen.
             var over = Task.Delay(Timeout.Infinite, _cts.Token);
@@ -156,10 +158,7 @@ internal sealed class LocalSendReceive
         });
         if (!decision.Accepted) { End(TransferStatus.Declined, "You declined."); throw new HttpProblem(403, "Rejected"); }
         if (decision.RememberDevice && _proven.Length > 0)
-        {
-            _svc.Audit.UpsertPeer(new PeerRecord { DeviceId = "ls:" + _proven, Hostname = _job.PeerName, Ip = _job.PeerAddress, Os = "LocalSend", Fingerprint = _proven });
-            _svc.Audit.SetTrusted(_proven, true);
-        }
+            _svc.Audit.Trust(new PeerRecord { DeviceId = "ls:" + _proven, Hostname = _job.PeerName, Ip = _job.PeerAddress, Os = "LocalSend", Fingerprint = _proven });
 
         Touch();
         _job.SetStatus(TransferStatus.Transferring);
@@ -220,10 +219,7 @@ internal sealed class LocalSendReceive
             p.Sha256 = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             if (slot.Sha256 != null && !slot.Sha256.Equals(p.Sha256, StringComparison.OrdinalIgnoreCase)) throw new HttpProblem(422, "SHA-256 does not match");
 
-            if (_svc.Settings.Current.MarkReceived) DownloadMark.Set(part);
-            if (File.Exists(slot.FinalPath)) slot.FinalPath = FreeName(slot.FinalPath);
-            File.Move(part, slot.FinalPath, overwrite: false);
-            if (slot.Modified is { } time) try { File.SetLastWriteTimeUtc(slot.FinalPath, time); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            slot.FinalPath = IncomingFiles.Finish(part, slot.FinalPath, _svc.Settings.Current.MarkReceived, slot.Modified);
             ok = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpProblem or TimeoutException)
@@ -247,14 +243,5 @@ internal sealed class LocalSendReceive
         }
         if (_job.FilesDone == _job.FileCount) End(TransferStatus.Completed, null); else _job.Raise();
         return 200;
-    }
-
-    private static string FreeName(string path)
-    {
-        for (int i = 1; ; i++)
-        {
-            string c = Path.Combine(Path.GetDirectoryName(path)!, $"{Path.GetFileNameWithoutExtension(path)} ({i}){Path.GetExtension(path)}");
-            if (!File.Exists(c) && !Directory.Exists(c)) return c;
-        }
     }
 }

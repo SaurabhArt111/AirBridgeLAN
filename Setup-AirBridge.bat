@@ -30,7 +30,7 @@ goto admin_ok
 
 :elevate
 echo [1/6] Asking for administrator rights...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs -Wait"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
 exit /b
 
 :admin_ok
@@ -88,7 +88,7 @@ call :find_vs
 if defined VSPATH goto vs_ready
 
 set "ANYVS="
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "[18.0,)" -property installationPath`) do set "ANYVS=%%i"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -version [18.0,^) -property installationPath`) do set "ANYVS=%%i"
 if defined ANYVS goto vs_modify
 goto vs_install
 
@@ -183,7 +183,7 @@ goto :eof
 :find_vs
 set "VSPATH="
 if not exist "%VSWHERE%" goto :eof
-for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "[18.0,)" -requires %REQ% -property installationPath`) do set "VSPATH=%%i"
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -version [18.0,^) -requires %REQ% -property installationPath`) do set "VSPATH=%%i"
 goto :eof
 
 :need_vs_closed

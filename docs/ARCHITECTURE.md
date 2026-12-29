@@ -61,6 +61,19 @@ Own implementation from the published protocol description, in `src/AirBridge.Co
 * Files are written as `name.abpart`, checked for their exact size (and SHA-256 if the sender gives one), then renamed. Names are repaired (`SafePath.Clean`) and then pass the same validation as PC-to-PC names.
 * A PIN is compared in constant time; five wrong ones lock that address out until Transfer Mode restarts.
 
+## Android: Quick Share (TCP, default 45610; multicast DNS, UDP 5353)
+
+Own implementation from the public protocol description and Google's published `.proto` files, in `src/AirBridge.Core/QuickShare`.
+
+* **Discovery**: service `_FC9F5ED42C8A._tcp` on the chosen adapter. The endpoint id is random and new at every start. The address of a device is always the sender of the packet, never an address inside it.
+* **Key exchange**: UKEY2 with P-256 and a SHA-512 commitment, then AES-256-CBC with HMAC-SHA256 and sequence numbers. There are no certificates; the four digits derived from the handshake detect somebody in the middle, so "remember" is never offered.
+* Files must have been announced, arrive in order and match their size exactly. Messages are limited to 5 MB, connections to 8, the handshake to 15 s.
+* While a window is visible, `NearbyBeacon` sends the Bluetooth advertisement that makes phones appear on the network.
+
+## Phones without an app (TCP, default 45612)
+
+`WebPageService` serves one page over plain HTTP, only after a click and until Transfer Mode stops. The path contains a 128-bit random token; the `Host` header must match (against DNS rebinding); the page has a strict Content Security Policy and `no-store`. Uploads use the same receive session, limits and accept question as LocalSend. Files for the phone are offered on the page for 10 minutes; several files are streamed as a zip, and an aborted one is visibly incomplete to the browser.
+
 ### Hostile-input handling
 
 Relative paths are validated by `SafePath.Resolve`: no `..`, absolute or drive paths, reserved device names (CON, NUL, ...), trailing dots/spaces, invalid characters, or `.abpart` / `.abstate` suffixes. The manifest has file-count and size caps, pre-authentication connections are limited (16) with a 10 s timeout, and tokens are compared in constant time.
@@ -68,6 +81,12 @@ Relative paths are validated by `SafePath.Resolve`: no `..`, absolute or drive p
 ## Audit database
 
 `activity.db` in `%LOCALAPPDATA%\AirBridge` is encrypted (SQLite3 Multiple Ciphers) with a random 32-byte key that is stored DPAPI-wrapped for the current user in `activity.key`. "Import" reads the SQLCipher database of 1.0/1.1. One `activity` table (category, title, detail, before/after, peer name/IP/MAC, transfer fields, hash status, timestamps) and a `peers` table (with the trusted flag). Writes are batched on a background thread. CSV export prefixes cells that start with `=`, `+`, `-`, `@` so spreadsheets do not execute them.
+
+## In the background
+
+`PowerSaver` knows whether the window or the quick panel is visible and whether a transfer runs. Hidden and idle: countdown, graph and radar stop, the process gets EcoQoS (`SetProcessInformation`, execution speed), and after 8 s the working set is trimmed. Files from the right-click menu are reported by a `FileSystemWatcher`. The quick panel, the drop window and, when started with `--tray`, the pages are built when first used.
+
+A remembered device is a row in `peers` with `trusted = 1`. Announcements are not authenticated and can never change such a row; only `AuditDatabase.Trust`, after the person ticked the box, can.
 
 ## UI notes
 

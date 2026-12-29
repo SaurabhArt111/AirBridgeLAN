@@ -183,6 +183,13 @@ internal sealed class HttpConnection
 
     // ------------------------------------------------------------------------------------ writing
 
+    /// <summary>The start of an answer whose body is written separately. A length of -1 = in chunks; the caller ends it with <see cref="ChunkedStream.FinishAsync"/>.</summary>
+    public async Task<Stream> BeginAsync(string contentType, long length, string extraHeaders, CancellationToken ct)
+    {
+        await _s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: {contentType}\r\n{(length >= 0 ? $"Content-Length: {length}\r\n" : "Transfer-Encoding: chunked\r\n")}{extraHeaders}Connection: close\r\n\r\n"), ct).ConfigureAwait(false);
+        return length >= 0 ? _s : new ChunkedStream(_s);
+    }
+
     public async Task RespondAsync(int status, byte[]? json, bool keepAlive, CancellationToken ct)
     {
         string head = $"HTTP/1.1 {status} {Phrase(status)}\r\n" +
@@ -200,4 +207,62 @@ internal sealed class HttpConnection
         200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed",
         409 => "Conflict", 413 => "Content Too Large", 422 => "Unprocessable Content", 429 => "Too Many Requests", 431 => "Request Header Fields Too Large", _ => "Error",
     };
+}
+
+/// <summary>
+/// An answer of unknown length. If something goes wrong nothing more is written and the end mark is missing, so the browser reports a failed
+/// download instead of keeping a damaged file.
+/// </summary>
+internal sealed class ChunkedStream : Stream
+{
+    private readonly Stream _s;
+    private readonly byte[] _buf = new byte[128 * 1024 + 2];
+    private int _len;
+    private bool _broken;
+
+    public ChunkedStream(Stream s) => _s = s;
+    public void Break() => _broken = true;
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
+    {
+        if (_broken) return;
+        while (data.Length > 0)
+        {
+            int n = Math.Min(data.Length, _buf.Length - 2 - _len);
+            data[..n].CopyTo(_buf.AsMemory(_len)); _len += n; data = data[n..];
+            if (_len == _buf.Length - 2) await SendAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task SendAsync(CancellationToken ct)
+    {
+        if (_len == 0) return;
+        _buf[_len] = (byte)'\r'; _buf[_len + 1] = (byte)'\n';
+        int n = _len; _len = 0;
+        try
+        {
+            await _s.WriteAsync(Encoding.ASCII.GetBytes(n.ToString("x") + "\r\n"), ct).ConfigureAwait(false);
+            await _s.WriteAsync(_buf.AsMemory(0, n + 2), ct).ConfigureAwait(false);
+        }
+        catch { _broken = true; throw; }
+    }
+
+    public async Task FinishAsync(CancellationToken ct)
+    {
+        await SendAsync(ct).ConfigureAwait(false);
+        if (!_broken) await _s.WriteAsync("0\r\n\r\n"u8.ToArray(), ct).ConfigureAwait(false);
+    }
+
+    public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct) => WriteAsync(buffer.AsMemory(offset, count), ct).AsTask();
+    public override void Flush() { }
+    public override Task FlushAsync(CancellationToken ct) => Task.CompletedTask;
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
 }

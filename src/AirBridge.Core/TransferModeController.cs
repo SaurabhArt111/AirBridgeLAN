@@ -9,6 +9,8 @@ public sealed class TransferModeController
     private readonly HelperClient _net;
     private readonly PeerDiscoveryService _discovery;
     private readonly LocalSendService _phones;
+    private readonly QuickShare.QuickShareService _quickShare;
+    private readonly WebPage.WebPageService _page;
     private readonly FileTransferService _transfer;
     private readonly SettingsStore _settings;
     private readonly AuditDatabase _audit;
@@ -27,9 +29,10 @@ public sealed class TransferModeController
     public event Action? Changed;
 
     public TransferModeController(HelperClient net, PeerDiscoveryService discovery, FileTransferService transfer, LocalSendService phones,
+        QuickShare.QuickShareService quickShare, WebPage.WebPageService page,
         SettingsStore settings, AuditDatabase audit, DeviceCertificate cert, DeviceIdentity self)
     {
-        _net = net; _discovery = discovery; _transfer = transfer; _phones = phones; _settings = settings; _audit = audit; _cert = cert; _self = self;
+        _net = net; _discovery = discovery; _transfer = transfer; _phones = phones; _quickShare = quickShare; _page = page; _settings = settings; _audit = audit; _cert = cert; _self = self;
         _net.StateChanged += _ => Changed?.Invoke();
     }
 
@@ -57,6 +60,14 @@ public sealed class TransferModeController
         Changed?.Invoke();
     }
 
+    /// <summary>The cause of the last message is gone.</summary>
+    public void DismissError()
+    {
+        if (LastError == null || State == TransferModeState.Error) return;
+        LastError = null;
+        Changed?.Invoke();
+    }
+
     // ------------------------------------------------------------------------------------ activate
 
     public async Task<bool> ActivateAsync(string? adapterId = null)
@@ -72,7 +83,8 @@ public sealed class TransferModeController
                 Active = await _net.ActivateAsync(new NetworkActivationOptions
                 {
                     PreferredAdapterId = adapterId, TransferPort = s.TransferPort, DiscoveryPort = s.DiscoveryPort,
-                    LocalSendPort = s.PhonesEnabled ? s.PhonesPort : null, ForceTransferSubnet = s.ForceTransferSubnet, DeviceSeed = _self.Id,
+                    LocalSendPort = s.PhonesEnabled ? s.PhonesPort : null,
+                    QuickSharePort = s.QuickShareEnabled ? s.QuickSharePort : null, PagePort = s.PagePort, ForceTransferSubnet = s.ForceTransferSubnet, DeviceSeed = _self.Id,
                 }).ConfigureAwait(false);
 
                 _transfer.StartListening();
@@ -85,6 +97,16 @@ public sealed class TransferModeController
                         // Usually the LocalSend app itself is open on this PC. PC-to-PC transfers still work.
                         LastError = $"Phones cannot connect: port {s.PhonesPort} is in use on this PC. Close the LocalSend app, or change the port in Settings.";
                         _audit.Log(AuditCategory.System, "PhonesUnavailable", ex.Message, "Warning");
+                    }
+                }
+
+                if (s.QuickShareEnabled)
+                {
+                    try { _quickShare.Start(s.QuickSharePort, System.Net.IPAddress.Parse(Active.LocalIp)); }
+                    catch (System.Net.Sockets.SocketException ex)
+                    {
+                        LastError ??= $"Quick Share is not available: port {s.QuickSharePort} is in use on this PC. Change it in Settings.";
+                        _audit.Log(AuditCategory.System, "QuickShareUnavailable", ex.Message, "Warning");
                     }
                 }
 
@@ -123,11 +145,13 @@ public sealed class TransferModeController
         finally { _gate.Release(); }
     }
 
+    private static async Task Quiet(Task t) { try { await t.ConfigureAwait(false); } catch { } }
+
     private async Task<bool> StopCoreAsync(string reason, bool swallow)
     {
         _idleTimer?.Dispose(); _idleTimer = null; AutoRevertDeadlineUtc = null;
         try { await _discovery.StopAsync().ConfigureAwait(false); } catch { }
-        try { await _phones.StopAsync().ConfigureAwait(false); } catch { }
+        await Task.WhenAll(Quiet(_phones.StopAsync()), Quiet(_quickShare.StopAsync()), Quiet(_page.StopAsync())).ConfigureAwait(false);
         try { await _transfer.StopListeningAsync().ConfigureAwait(false); } catch { }
         try
         {
@@ -156,7 +180,7 @@ public sealed class TransferModeController
     private void StartIdleTimer()
     {
         _idleTimer?.Dispose();
-        _idleTimer = new Timer(_ => CheckIdle(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        _idleTimer = new Timer(_ => CheckIdle(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
         UpdateDeadline();
     }
 

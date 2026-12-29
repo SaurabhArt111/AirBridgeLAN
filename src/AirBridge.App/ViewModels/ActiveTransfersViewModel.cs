@@ -77,7 +77,7 @@ public sealed partial class TransferItemViewModel : ObservableObject
             TransferStatus.WaitingForAccept => send ? $"Waiting for {j.PeerName} to accept" : "Waiting for you to accept",
             TransferStatus.Transferring => "Transferring",
             TransferStatus.Paused => "Paused",
-            TransferStatus.Completed => $"Completed in {Fmt.Duration(j.Elapsed)}",
+            TransferStatus.Completed => j.Elapsed.TotalSeconds >= 1 ? $"Completed in {Fmt.Duration(j.Elapsed)}" : "Completed",
             TransferStatus.Failed => "Failed" + (j.Error != null ? " - " + j.Error : ""),
             TransferStatus.Cancelled => "Cancelled" + (j.Error != null ? " - " + j.Error : ""),
             TransferStatus.Declined => "Declined" + (j.Error != null ? " - " + j.Error : ""),
@@ -88,10 +88,11 @@ public sealed partial class TransferItemViewModel : ObservableObject
         // The code that must match on both screens (shown while the receiver is deciding).
         PairingText = send && j.Status == TransferStatus.WaitingForAccept && j.PairingCode != null
             ? $"Confirmation code {j.PairingCode} - it must match the code on {j.PeerName}" : "";
+        if (send && j.Status == TransferStatus.WaitingForAccept && j.Kind == PeerKind.Browser) StatusText = $"Ready on the page: tap Download on {j.PeerName}";
 
         // SHA-256 badge
         int total = j.FileCount, ok = j.FilesVerified, done = j.FilesDone;
-        bool phone = j.Kind == PeerKind.LocalSend;
+        bool phone = j.Kind != PeerKind.AirBridge;
         bool mismatch = j.Files.Any(f => f.Status == FileStatus.HashMismatch);
         if (total == 0) { HashBadge = HashBadge.None; HashText = ""; }
         else if (mismatch) { HashBadge = HashBadge.Failed; HashText = "SHA-256 mismatch"; }
@@ -133,13 +134,15 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
         _transfer = transfer; _ui = ui;
         _transfer.JobAdded += job => _ui.Post(() => Add(job));
         foreach (var j in _transfer.Jobs) Add(j);
-        _sampler = new Timer(_ => _ui.Post(Sample), null, 500, 500);
+        _sampler = new Timer(_ => _ui.Post(Sample), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     private void Add(TransferJob job)
     {
         if (Items.Any(i => i.Job == job)) return;
         Items.Insert(0, new TransferItemViewModel(job, _ui));
+        job.Updated += j => { if (j.IsActive && !_sampling) _ui.Post(StartSampling); };
+        StartSampling();
         SyncRecent();
         HasItems = true;
         NewTransfer?.Invoke();
@@ -153,6 +156,15 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
 
     public event Action? NewTransfer;
 
+    // The graph only moves while something is being transferred; nothing ticks the rest of the time.
+    private volatile bool _sampling;
+    private void StartSampling()
+    {
+        if (_sampling) return;
+        _sampling = true;
+        _sampler.Change(500, 500);
+    }
+
     private void Sample()
     {
         double bps = Items.Where(i => i.Job.Status == TransferStatus.Transferring).Sum(i => i.Job.SpeedBytesPerSec);
@@ -165,6 +177,7 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
         int active = Items.Count(i => i.IsActive);
         ActiveSummary = active == 0 ? (HasItems ? "No transfers running" : "No active transfers")
                                     : $"{active} transfer{(active == 1 ? "" : "s")} running";
+        if (active == 0) { _sampling = false; _sampler.Change(Timeout.Infinite, Timeout.Infinite); }
     }
 
     [RelayCommand]
