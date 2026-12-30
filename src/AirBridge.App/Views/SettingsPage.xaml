@@ -70,7 +70,7 @@
                     <ToggleSwitch Header="Tell me when a transfer has finished or failed" IsOn="{x:Bind ViewModel.Notifications, Mode=TwoWay}" OnContent="On - as a Windows notification" OffContent="Off" />
                     <ToggleSwitch Header="Start with Windows, hidden in the notification area"
                                   IsOn="{x:Bind ViewModel.StartWithWindows, Mode=TwoWay}"
-                                  OnContent="On (Transfer Mode stays off until you turn it on)" OffContent="Off" />
+                                  OnContent="On" OffContent="Off" />
                     <ToggleSwitch Header="Closing the window keeps AirBridge in the notification area"
                                   IsOn="{x:Bind ViewModel.CloseToTray, Mode=TwoWay}"
                                   OnContent="On - it then uses next to nothing until you need it; quit from the icon's menu" OffContent="Off - closing restores the network settings and quits" />
@@ -124,7 +124,7 @@
                     <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
                                Text="With a PIN, a phone has to enter it before you are even asked. Leave the port at 53317 unless you changed it in LocalSend as well." />
                     <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
-                               Text="For iPhones there is also a page without any app: Transfer Hub, &quot;Connect an iPhone or any phone&quot;. It is only on while you use it." />
+                               Text="For iPhones there is also a page without any app: Transfer Hub, &quot;iPhone or any phone&quot;. It is only on while you use it." />
                 </StackPanel>
             </Border>
 
@@ -132,7 +132,13 @@
             <Border Style="{StaticResource CardStyle}">
                 <StackPanel Spacing="12">
                     <TextBlock Text="Transfer Mode" Style="{StaticResource SectionTitleStyle}" />
-                    <NumberBox Header="Auto-revert after inactivity (minutes, 0 = never)" Minimum="0" Maximum="1440" SmallChange="5" LargeChange="30"
+                    <ToggleSwitch Header="Allow AirBridge in Windows Firewall, for local networks" IsOn="{x:Bind ViewModel.Allowed, Mode=TwoWay}"
+                                  OnContent="On - Transfer Mode starts without a question and changes nothing in Windows" OffContent="Off - Windows asks each time, and everything is put back afterwards" />
+                    <ToggleSwitch Header="Be ready as soon as AirBridge runs" IsOn="{x:Bind ViewModel.ReadyAtStart, Mode=TwoWay}"
+                                  OnContent="On - other devices can always find this PC; you still accept every transfer" OffContent="Off - I turn on Transfer Mode myself" />
+                    <TextBlock Text="The second switch needs the first one. In a cafe or hotel, turn Transfer Mode off if you do not want your PC's name to be seen."
+                               Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                    <NumberBox Header="Put changed Windows settings back after inactivity (minutes, 0 = never)" Minimum="0" Maximum="1440" SmallChange="5" LargeChange="30"
                                SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.AutoRevertMinutes, Mode=TwoWay}" MaxWidth="360" HorizontalAlignment="Left" />
                     <ToggleSwitch Header="Always use a dedicated transfer address on the adapter"
                                   IsOn="{x:Bind ViewModel.ForceTransferSubnet, Mode=TwoWay}"

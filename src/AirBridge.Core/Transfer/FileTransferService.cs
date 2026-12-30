@@ -8,9 +8,9 @@ using System.Security.Cryptography;
 namespace AirBridge.Core.Transfer;
 
 public sealed record PeerEndpoint(IPAddress Address, int Port, string Name, string DeviceId, string? Fingerprint, string? Mac, string? Os,
-    PeerKind Kind = PeerKind.AirBridge)
+    PeerKind Kind = PeerKind.AirBridge, IReadOnlyList<IPAddress>? Others = null)
 {
-    public static PeerEndpoint From(Peer p) => new(p.Address, p.Port, p.Name, p.DeviceId, p.Fingerprint, p.Mac, p.Os, p.Kind);
+    public static PeerEndpoint From(Peer p) => new(p.Address, p.Port, p.Name, p.DeviceId, p.Fingerprint, p.Mac, p.Os, p.Kind, p.OtherAddresses);
 }
 
 public sealed class IncomingTransferRequest
@@ -285,6 +285,8 @@ public sealed class FileTransferService : IAsyncDisposable
 
     internal void LogFile(TransferJob job, FileProgress f, string status)
     {
+        // Hundreds of thousands of "fine" lines would bury the log: beyond this only problems are listed, and the job itself.
+        if (status == "OK" && job.FileCount > 5000) return;
         double? mbps = null; long? ms = null;
         if (f.StartedUtc != null && f.CompletedUtc != null)
         {
@@ -299,7 +301,7 @@ public sealed class FileTransferService : IAsyncDisposable
             Summary = $"{(job.Direction == TransferDirection.Send ? "Sent to" : "Received from")} {job.PeerName}: {f.Path}" + (f.Error != null && status != "OK" ? $" - {f.Error}" : ""),
             Direction = job.Direction.ToString(), FileName = f.Path, SizeBytes = f.Size, SpeedMBps = mbps, DurationMs = ms,
             Sha256 = f.Sha256,
-            HashStatus = f.Status switch { FileStatus.Verified => "Verified", FileStatus.HashMismatch => "MISMATCH", FileStatus.Done => "No checksum from this device", _ => "Not verified" },
+            HashStatus = f.Status switch { FileStatus.Verified => "Verified", FileStatus.HashMismatch => "MISMATCH", FileStatus.Done => "No checksum from this device", FileStatus.Skipped => "Left out", _ => "Not verified" },
             PeerName = job.PeerName, PeerIp = job.PeerAddress, PeerMac = job.PeerMac, PeerDeviceId = job.PeerDeviceId,
         });
     }

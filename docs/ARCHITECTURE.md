@@ -2,21 +2,29 @@
 
 ## Processes
 
-One executable, three roles:
+One executable, four roles:
 
 | Role | Command line | Rights | Purpose |
 |---|---|---|---|
 | App | `AirBridge.exe` | the user's normal rights (`asInvoker`) | User interface, all network parsing, files. Single instance (`Global\AirBridgeLAN.SingleInstance` mutex). |
 | Helper | `AirBridge.exe --helper <pipe> <app pid>` | administrator, through UAC | Changes and restores adapter, profile and firewall. Lives only while Transfer Mode is on (or for one menu change). |
+| Firewall | `AirBridge.exe --firewall add\|remove` | administrator (Setup, uninstall) | Adds or removes the two lasting firewall rules and exits. |
 | Autostart | `AirBridge.exe --autostart on\|off` | normal | Used by Setup, sets the `HKCU` Run entry and exits. |
 
 ### App and helper
 
 * The helper creates a named pipe with a random name (`FirstPipeInstance`, one instance). Its ACL admits administrators, SYSTEM and the user of the app; network logons are denied.
 * The helper serves only the process whose id was given, checks that this process is the same exe, and compares the pipe client's process id. The app compares the server's process id with the process it started.
-* Messages are single-line JSON (`HelperProtocol.cs`), at most 64 KB towards the helper. Requests: `activate`, `revert`, `recover`, `menu`, `legacy`, `legacy-delete`, `exit`. Options are validated again in the helper. There is no way to pass a command, path or script.
+* Messages are single-line JSON (`HelperProtocol.cs`), at most 64 KB towards the helper. Requests: `activate`, `revert`, `recover`, `firewall`, `menu`, `legacy`, `legacy-delete`, `exit`. Options are validated again in the helper. There is no way to pass a command, path or script.
 * The pipe closing or the app process ending is the signal to restore; the helper is its own watchdog. What it logs after the app is gone goes to `last-session.json`, which the app copies into its log at the next start.
 * UAC is not a security boundary against malware that already runs as the same user. The split is there so that a flaw in code handling network data does not run as administrator.
+
+## Two ways to be active
+
+`TransferModeController` first asks `FirewallService.IsPermanentlyAllowed()`: our two rules exist (group "AirBridge LAN", this exe only, remote addresses `LocalSubnet` and `169.254.0.0/16`), no enabled block rule exists for this exe, and the firewall is not set to block everything.
+
+* **Yes, "light"**: no helper, no change in Windows, no idle timeout. The app then only listens. `ReadyAtStart` starts this mode together with the app.
+* **No**: the helper makes the temporary changes described below. It also disables block rules for this exe and enables them again on revert (`DisabledBlockRules` in the recovery file).
 
 ## Recovery file
 
@@ -36,11 +44,14 @@ Firewall rules, then IP configuration (DHCP, or the original static address, gat
 
 ## Static IP policy
 
-A static address is assigned only if the adapter has no real DHCP lease and no existing static address, or the user enabled "always use a dedicated transfer address". The subnet is the first of 192.168.137, 192.168.173, 10.137.137, 172.28.137, 192.168.211 that does not overlap another NIC. The host part (10..249) is derived from the device id, then probed with ARP and checked against the DAD state; on a conflict another host number is tried.
+On a cable without a router Windows gives itself an address (169.254.x.x) after some seconds; that is enough, and AirBridge waits up to 40 s for it. A static address is assigned only if even that does not appear, or the user enabled "always use a dedicated transfer address". The subnet is the first of 192.168.137, 192.168.173, 10.137.137, 172.28.137, 192.168.211 that does not overlap another NIC. The host part (10..249) is derived from the device id, then probed with ARP and checked against the DAD state; on a conflict another host number is tried.
 
 ## Discovery (UDP, default 45601)
 
-Every 2 s, on each Up IPv4 interface, a JSON announcement (magic `ABLAN1`) is sent to the directed broadcast, `255.255.255.255` and multicast `239.255.77.77`. It contains device name, OS version, link type and speed, transfer port and the certificate fingerprint. Input is validated as hostile: size-capped, field-checked, at most 64 peers. MACs are resolved by ARP in the background.
+Every 2 s, on **each** connected IPv4 adapter, a JSON announcement (magic `ABLAN1`) is sent to the directed broadcast, `255.255.255.255`, multicast `239.255.77.77` and every known device. It contains device name, OS version, link type and speed, transfer port, the certificate fingerprint and short ids of the devices this PC sees. Input is validated as hostile: size-capped, field-checked, at most 64 peers; an id that suddenly comes with another fingerprint is ignored while the first one is alive.
+
+* **Nobody found**: the same announcement goes to every address of small networks (up to /24), after 4 s, 14 s, then twice a minute while a window is open, rarely while hidden.
+* **Routes**: a PC may have several addresses. Each is tried with a TCP connection to the transfer port; the best one that works is shown and used. `Reachable = false` is what the interface calls "Blocked by its firewall". `Dialer` tries all addresses 250 ms apart when a transfer starts.
 
 ## Transfer protocol v1 (TCP, default 45600, mutual TLS 1.2/1.3)
 
@@ -49,14 +60,15 @@ Every 2 s, on each Up IPv4 interface, a JSON announcement (magic `ABLAN1`) is se
 * The sender reads each file once, sequentially, hashing as it reads, into a bounded channel consumed by the stream workers.
 * The receiver writes each chunk at its absolute offset into `name.abpart`; progress is kept in `name.abstate` (chunk bitmap, flushed every 2 s). When all chunks are in and the SHA-256 matches, the file is renamed into place.
 * Resume: the `accept` message carries the bitmaps of chunks the receiver already has; the sender skips those.
+* Extensions of 1.4 (both sides send `caps: 1` in `hello` / `hello_ack`; otherwise the old behaviour is used): `wait` while a big folder is read, `files` for lists in parts of 5,000, `skip` for a file that cannot be read, and `accept.skip` for names the receiver cannot store. Skipped files do not fail the transfer; both sides list them.
 * Pairing code: `SHA-256(sorted(fingerprintA, fingerprintB) | senderNonce | receiverNonce) mod 10^6`, shown on both PCs. An active man in the middle would produce different codes on the two sides.
 
 ## Phones: LocalSend protocol v2 (TCP and UDP, default 53317)
 
 Own implementation from the published protocol description, in `src/AirBridge.Core/LocalSend`.
 
-* **Discovery**: multicast `224.0.0.167` on the chosen adapter, three announcements at start, then one every 10 s; others answer with `POST /register`. Devices disappear after 35 s. Devices that announce plain HTTP are ignored.
-* **Server**: HTTPS only, bound to the chosen adapter's address, with the device certificate. A client certificate is requested but optional; "remember" is offered only if one was presented and matches the claimed fingerprint. `HttpConnection.cs` is a small HTTP/1.1 reader with fixed limits (header 16 KB, list 32 MB, body exactly the announced size, 40 connections, time-outs) and refuses ambiguous framing.
+* **Discovery**: multicast `224.0.0.167` on every adapter, three announcements at start, then one every 10 s; others answer with `POST /register`. While nobody is found, the port is tried on every address of small networks. Devices disappear after 35 s. Devices that announce plain HTTP are ignored.
+* **Server**: HTTPS only, with the device certificate. A client certificate is requested but optional; "remember" is offered only if one was presented and matches the claimed fingerprint. `HttpConnection.cs` is a small HTTP/1.1 reader with fixed limits (header 16 KB, list 32 MB, body exactly the announced size, 40 connections, time-outs) and refuses ambiguous framing.
 * **Client**: accepts exactly the certificate whose SHA-256 the device announced, uses no proxy and follows no redirect.
 * Files are written as `name.abpart`, checked for their exact size (and SHA-256 if the sender gives one), then renamed. Names are repaired (`SafePath.Clean`) and then pass the same validation as PC-to-PC names.
 * A PIN is compared in constant time; five wrong ones lock that address out until Transfer Mode restarts.
@@ -65,8 +77,9 @@ Own implementation from the published protocol description, in `src/AirBridge.Co
 
 Own implementation from the public protocol description and Google's published `.proto` files, in `src/AirBridge.Core/QuickShare`.
 
-* **Discovery**: service `_FC9F5ED42C8A._tcp` on the chosen adapter. The endpoint id is random and new at every start. The address of a device is always the sender of the packet, never an address inside it.
+* **Discovery**: service `_FC9F5ED42C8A._tcp` on every adapter. The endpoint id is random and new at every start. The address of a device is always the sender of the packet, never an address inside it.
 * **Key exchange**: UKEY2 with P-256 and a SHA-512 commitment, then AES-256-CBC with HMAC-SHA256 and sequence numbers. There are no certificates; the four digits derived from the handshake detect somebody in the middle, so "remember" is never offered.
+* While the person decides, the connection is read on: keep-alives, receipts and other status messages are harmless, only a cancel, a goodbye or the end of the connection counts as "gave up". Data that arrives early waits.
 * Files must have been announced, arrive in order and match their size exactly. Messages are limited to 5 MB, connections to 8, the handshake to 15 s.
 * While a window is visible, `NearbyBeacon` sends the Bluetooth advertisement that makes phones appear on the network.
 

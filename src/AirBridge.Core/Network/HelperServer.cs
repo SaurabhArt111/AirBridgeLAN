@@ -16,6 +16,7 @@ public sealed class HelperServer : IAuditSink
     private readonly HelperPipe _pipe;
     private readonly INetworkState _net;
     private readonly Func<bool, Task<string>> _menu;
+    private readonly Action<bool> _allow;
     private readonly RecoveryStore _store;
     private readonly List<AuditEntry> _undelivered = new();
     private readonly object _lock = new();
@@ -24,8 +25,9 @@ public sealed class HelperServer : IAuditSink
 
     /// <param name="net">Gets this object as its audit sink, hence a factory.</param>
     /// <param name="menu">Adds/removes the right-click menu; returns a message for the person ("" = fine).</param>
-    public HelperServer(Stream pipe, Func<IAuditSink, RecoveryStore, INetworkState> net, Func<bool, Task<string>> menu)
+    public HelperServer(Stream pipe, Func<IAuditSink, RecoveryStore, INetworkState> net, Func<bool, Task<string>> menu, Action<bool>? allow = null)
     {
+        _allow = allow ?? new FirewallService().SetPermanent;
         _pipe = new HelperPipe(pipe, fromApp: true);
         _store = new RecoveryStore();
         _net = net(this, _store);
@@ -115,6 +117,9 @@ public sealed class HelperServer : IAuditSink
                 return new HelperEvent { Ok = true };
             case "menu":
                 return new HelperEvent { Ok = true, Text = await _menu(r.Add).ConfigureAwait(false) };
+            case "firewall":
+                _allow(r.Add);
+                return new HelperEvent { Ok = true };
             case "legacy":
                 return new HelperEvent { Ok = true, Legacy = LegacyFolder.Read() };
             case "legacy-delete":

@@ -24,6 +24,14 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
         </Style>
+        <!-- One section = one card: what is waiting, who is nearby, what has been sent. -->
+        <Style x:Key="SectionCard" TargetType="Border">
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+        </Style>
         <Style x:Key="TileLabel" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="TextAlignment" Value="Center" />
@@ -54,21 +62,29 @@
         </DataTemplate>
 
         <DataTemplate x:Key="TransferRow" x:DataType="vm:TransferItemViewModel">
-            <StackPanel Spacing="4" Margin="0,0,0,8">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1" Text="{x:Bind SpeedText, Mode=OneWay}" />
-                </Grid>
-                <ProgressBar Value="{x:Bind Progress, Mode=OneWay}" Maximum="100" IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}"
-                             ShowPaused="{x:Bind IsPaused, Mode=OneWay}" ShowError="{x:Bind IsError, Mode=OneWay}" />
-                <TextBlock Text="{x:Bind PairingText, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap"
-                           Visibility="{x:Bind svc:Fn.VisText(PairingText), Mode=OneWay}" />
-                <TextBlock Text="{x:Bind StatusText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" MaxLines="3" />
-            </StackPanel>
+            <Grid ColumnSpacing="12" Margin="0,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="{x:Bind DirectionGlyph, Mode=OneWay}" FontSize="16" Margin="0,3,0,0" VerticalAlignment="Top" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <StackPanel Grid.Column="1" Spacing="3">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind SpeedText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind PeerText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Value="{x:Bind Progress, Mode=OneWay}" Maximum="100" IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}" Margin="0,2,0,2"
+                                 ShowPaused="{x:Bind IsPaused, Mode=OneWay}" Visibility="{x:Bind svc:Fn.Vis(IsActive), Mode=OneWay}" />
+                    <TextBlock Text="{x:Bind PairingText, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap"
+                               Visibility="{x:Bind svc:Fn.VisText(PairingText), Mode=OneWay}" />
+                    <TextBlock Text="{x:Bind StatusText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
         </DataTemplate>
     </UserControl.Resources>
 
@@ -135,40 +151,52 @@
             <InfoBar Severity="Error" IsClosable="False" IsOpen="{x:Bind Shell.HasError, Mode=OneWay}" Message="{x:Bind Shell.ErrorMessage, Mode=OneWay}" />
             <InfoBar Severity="Warning" IsClosable="False" IsOpen="{x:Bind Shell.IsOffline, Mode=OneWay}" Message="Not connected. Plug in a network cable or join a Wi-Fi." />
 
+            <TextBlock Text="{x:Bind Hub.Message, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisText(Hub.Message), Mode=OneWay}" />
+
             <!-- Items waiting for a device -->
-            <Border Padding="12,10" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    Visibility="{x:Bind svc:Fn.Vis(Hub.HasPending), Mode=OneWay}">
-                <Grid ColumnSpacing="8">
+            <Border Style="{StaticResource SectionCard}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" Visibility="{x:Bind svc:Fn.Vis(Hub.HasPending), Mode=OneWay}">
+                <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel>
+                    <FontIcon Glyph="&#xE723;" FontSize="16" Margin="0,3,0,0" VerticalAlignment="Top" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <StackPanel Grid.Column="1">
                         <TextBlock Text="{x:Bind Hub.PendingSummary, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock Text="{x:Bind Hub.PendingNames, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="Choose a device below." Style="{StaticResource CaptionTextBlockStyle}" Margin="0,4,0,0" />
                     </StackPanel>
-                    <Button Grid.Column="1" Padding="8" VerticalAlignment="Top" Click="ClearPending_Click" AutomationProperties.Name="Don't send">
+                    <Button Grid.Column="2" Padding="8" VerticalAlignment="Top" Click="ClearPending_Click" ToolTipService.ToolTip="Don't send" AutomationProperties.Name="Don't send">
                         <FontIcon Glyph="&#xE711;" FontSize="12" />
                     </Button>
                 </Grid>
             </Border>
 
             <!-- Nearby devices -->
-            <StackPanel Spacing="8" Visibility="{x:Bind svc:Fn.Vis(Shell.IsActive), Mode=OneWay}">
-                <TextBlock Text="Nearby devices" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <TextBlock Text="Looking… Start Transfer Mode on the other PC, or open Quick Share on Android."
-                           Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisNot(Hub.HasPeers), Mode=OneWay}" />
-                <ItemsControl ItemsSource="{x:Bind Hub.Peers}" ItemTemplate="{StaticResource PeerRow}" />
-            </StackPanel>
-
-            <TextBlock Text="{x:Bind Hub.Message, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisText(Hub.Message), Mode=OneWay}" />
+            <Border Style="{StaticResource SectionCard}" Visibility="{x:Bind svc:Fn.Vis(Shell.IsActive), Mode=OneWay}">
+                <StackPanel Spacing="10">
+                    <Grid>
+                        <TextBlock Text="Nearby devices" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <ProgressRing Width="16" Height="16" HorizontalAlignment="Right" VerticalAlignment="Center" IsActive="{x:Bind Hub.IsSearching, Mode=OneWay}"
+                                      Visibility="{x:Bind svc:Fn.Vis(Hub.IsSearching), Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Text="None yet. Open AirBridge on the other PC, or Quick Share on Android."
+                               Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Visibility="{x:Bind svc:Fn.VisNot(Hub.HasPeers), Mode=OneWay}" />
+                    <ItemsControl ItemsSource="{x:Bind Hub.Peers}" ItemTemplate="{StaticResource PeerRow}" Margin="0,0,0,-6" Visibility="{x:Bind svc:Fn.Vis(Hub.HasPeers), Mode=OneWay}" />
+                </StackPanel>
+            </Border>
 
             <!-- Latest transfers -->
-            <StackPanel Spacing="8" Visibility="{x:Bind svc:Fn.Vis(Transfers.HasItems), Mode=OneWay}">
-                <TextBlock Text="Transfers" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <ItemsControl ItemsSource="{x:Bind Transfers.Recent}" ItemTemplate="{StaticResource TransferRow}" />
-            </StackPanel>
+            <Border Style="{StaticResource SectionCard}" Visibility="{x:Bind svc:Fn.Vis(Transfers.HasItems), Mode=OneWay}">
+                <StackPanel>
+                    <Grid>
+                        <TextBlock Text="Transfers" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                        <HyperlinkButton Content="See all" Padding="6,2" HorizontalAlignment="Right" Click="Transfers_Click" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{x:Bind Transfers.Recent}" ItemTemplate="{StaticResource TransferRow}" />
+                </StackPanel>
+            </Border>
         </StackPanel>
 
         <!-- Footer, like Windows' own Quick Settings: the connection on the left, places to go on the right -->

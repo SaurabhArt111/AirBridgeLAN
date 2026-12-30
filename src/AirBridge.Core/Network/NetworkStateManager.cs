@@ -109,9 +109,6 @@ public sealed class NetworkStateManager : INetworkState
             Audit("SnapshotCaptured", $"Pre-flight snapshot of '{snapshot.Name}' saved.", "OK",
                 before: $"{snapshot.DescribeIp()}; profile {AdapterSnapshot.CategoryName(snapshot.NetworkCategory)}; " +
                         $"firewall D/P/Pub = {FmtFw(fwSnap)}");
-            foreach (var blk in fwSnap.BlockRulesForThisApp)
-                Audit("FirewallBlockRuleDetected", $"A Windows Firewall BLOCK rule for this app exists ('{blk}'); it overrides our allow rule. Delete it in Windows Defender Firewall.", "Warning");
-
             try
             {
                 var result = await Task.Run(() => ApplyCore(state, nic, opt, ct), ct).ConfigureAwait(false);
@@ -142,13 +139,20 @@ public sealed class NetworkStateManager : INetworkState
         bool hasRealLease = snap.DhcpEnabled && !string.IsNullOrEmpty(snap.DhcpServer) &&
                             snap.IPv4Addresses.Any(a => IPAddress.TryParse(a, out var ip) && !IPv4Util.IsLinkLocal(ip));
         bool hasStatic = !snap.DhcpEnabled && snap.IPv4Addresses.Count > 0;
-        bool needsStatic = opt.ForceTransferSubnet || (!hasRealLease && !hasStatic);
+        // On a plain cable Windows gives itself 169.254.x.x after a while. Both PCs do, so they can talk; nothing has to be changed.
+        var selfAssigned = opt.ForceTransferSubnet || hasRealLease || hasStatic ? null : WaitForSelfAssigned(nic.Id, TimeSpan.FromSeconds(40), ct);
+        bool needsStatic = opt.ForceTransferSubnet || (!hasRealLease && !hasStatic && selfAssigned == null);
 
         string ipText, maskText;
         if (needsStatic)
         {
             // Direct cable / offline switch with no DHCP server: Windows would only self-assign 169.254.x.x.
             (ipText, maskText) = ApplyStaticTransferAddress(session, state, nic, opt, ct);
+        }
+        else if (selfAssigned != null)
+        {
+            (ipText, maskText) = (selfAssigned.Address.ToString(), selfAssigned.IPv4Mask.ToString());
+            Audit("IpKept", $"'{snap.Name}' uses the address Windows gave itself ({ipText}); left unchanged.", "OK", snap.DescribeIp(), snap.DescribeIp());
         }
         else
         {
@@ -172,12 +176,20 @@ public sealed class NetworkStateManager : INetworkState
         // ---- 3. Firewall: scoped, temporary allow rules ------------------------------------------------------
         var live = NetworkInterface.GetAllNetworkInterfaces().First(n => n.Id == nic.Id);
         var ua = live.GetIPProperties().UnicastAddresses.First(u => u.Address.ToString() == ipText);
-        string subnetForFw = $"{IPv4Util.Network(ua.Address, ua.IPv4Mask)}/{ua.IPv4Mask}";
-        var rules = _firewall.CreateRules(opt.TransferPort, opt.DiscoveryPort, opt.LocalSendPort, opt.QuickSharePort, opt.PagePort, new[] { subnetForFw });
+        if (state.Firewall.BlockRulesForThisApp.Count > 0)
+        {
+            state.DisabledBlockRules.AddRange(state.Firewall.BlockRulesForThisApp.Distinct());
+            _store.Save(state);
+            int off = _firewall.SetBlockRules(state.DisabledBlockRules, enabled: false);
+            Audit("FirewallBlockRulesPaused", $"{off} firewall rule(s) that block AirBridge are switched off while Transfer Mode is on.", "OK", string.Join("; ", state.DisabledBlockRules), "off");
+        }
+        if (FirewallService.BlocksEverything())
+            warnings.Add("Windows Firewall is set to block all incoming connections, so nobody can send to this PC. Switch that off in Windows Security, Firewall & network protection.");
+        var rules = _firewall.CreateRules(opt.TransferPort, opt.DiscoveryPort, opt.LocalSendPort, opt.QuickSharePort, opt.PagePort);
         state.CreatedFirewallRules.AddRange(rules);
         _store.Save(state);
         Audit("FirewallRulesCreated",
-            $"Allowed inbound TCP {opt.TransferPort} + UDP {opt.DiscoveryPort}{(opt.LocalSendPort is { } ls ? $" + TCP/UDP {ls} (phones)" : "")}{(opt.QuickSharePort is { } qs ? $" + TCP {qs}, UDP 5353 (Quick Share)" : "")}{(opt.PagePort is { } pg ? $" + TCP {pg} (page for phones)" : "")} from {IPv4Util.Cidr(ua.Address, ua.IPv4Mask)} only, for this app only.",
+            $"Allowed inbound TCP {opt.TransferPort} + UDP {opt.DiscoveryPort}{(opt.LocalSendPort is { } ls ? $" + TCP/UDP {ls} (phones)" : "")}{(opt.QuickSharePort is { } qs ? $" + TCP {qs}, UDP 5353 (Quick Share)" : "")}{(opt.PagePort is { } pg ? $" + TCP {pg} (page for phones)" : "")} from the networks this PC is directly connected to, for this app only.",
             "OK", "No AirBridge rules", string.Join("; ", rules));
 
         return new ActivationResult
@@ -235,6 +247,20 @@ public sealed class NetworkStateManager : INetworkState
             return (ip, mask);
         }
         throw new NetworkStateException("Could not find a free address on the transfer subnet.");
+    }
+
+    private static UnicastIPAddressInformation? WaitForSelfAssigned(string nicId, TimeSpan timeout, CancellationToken ct)
+    {
+        var end = DateTime.UtcNow + timeout;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var u = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Id == nicId)?.GetIPProperties().UnicastAddresses
+                .FirstOrDefault(x => x.Address.AddressFamily == AddressFamily.InterNetwork && x.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred);
+            if (u != null) return u;                       // a late DHCP lease is just as good
+            if (DateTime.UtcNow >= end) return null;
+            Thread.Sleep(500);
+        }
     }
 
     private static DuplicateAddressDetectionState WaitForAddress(string nicId, string ip, TimeSpan timeout, CancellationToken ct)
@@ -336,6 +362,7 @@ public sealed class NetworkStateManager : INetworkState
             {
                 var names = state.CreatedFirewallRules.Concat(state.Firewall.PreExistingAirBridgeRules).Distinct().ToList();
                 var removed = _firewall.RemoveRules(names);
+                _firewall.SetBlockRules(state.DisabledBlockRules, enabled: true);
                 if (_firewall.AnyGroupRuleExists()) throw new NetworkStateException("Some AirBridge firewall rules are still present.");
                 Audit("FirewallRulesRemoved", $"Removed {removed.Count} temporary firewall rule(s).", "OK", string.Join("; ", removed), "No AirBridge rules");
             }

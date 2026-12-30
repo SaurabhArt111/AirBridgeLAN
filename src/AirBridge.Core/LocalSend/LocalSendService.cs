@@ -10,7 +10,7 @@ namespace AirBridge.Core.LocalSend;
 
 /// <summary>
 /// Phones, tablets, Macs and Linux PCs: speaks the open LocalSend protocol (v2), so AirBridge can exchange files with the free LocalSend
-/// app. Written from the published protocol description. Runs only while Transfer Mode is active, on the chosen adapter, HTTPS only.
+/// app. Written from the published protocol description. Runs only while Transfer Mode is active, HTTPS only.
 /// This file: finding devices and serving requests. Receiving is in <see cref="LocalSendReceive"/>, sending in <see cref="LocalSendSend"/>.
 /// </summary>
 public sealed class LocalSendService : IAsyncDisposable, IUploadHost
@@ -31,7 +31,8 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
     private readonly List<LocalSendReceive> _incoming = new();
     private readonly SemaphoreSlim _slots = new(40, 40);
 
-    private IPAddress _local = IPAddress.None;
+    private IPAddress? _only;
+    private readonly HashSet<IPAddress> _joined = new();
     private int _port;
     private TcpListener? _tcp;
     private Socket? _udp;
@@ -42,11 +43,9 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
     /// <summary>The receiving phone wants a PIN: (device name, was the last one wrong) → PIN, or null to give up.</summary>
     public Func<string, bool, Task<string?>>? PinHandler { get; set; }
 
-    internal IPAddress LocalAddress => _local;
     SettingsStore IUploadHost.Settings => Settings;
     AuditDatabase IUploadHost.Audit => Audit;
     FileTransferService IUploadHost.Transfer => Transfer;
-    IPAddress IUploadHost.LocalAddress => _local;
     void IUploadHost.Forget(LocalSendReceive r) => Forget(r);
     public bool IsRunning => _cts is { IsCancellationRequested: false };
 
@@ -66,11 +65,12 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
 
     // ------------------------------------------------------------------------------------ start / stop
 
-    public void Start(int port, IPAddress local)
+    /// <param name="only">Work on this address only (tests); null = on all networks of this PC.</param>
+    public void Start(int port, IPAddress? only = null)
     {
         if (IsRunning) return;
-        _port = port; _local = local;
-        var tcp = new TcpListener(local, port);
+        _port = port; _only = only;
+        var tcp = new TcpListener(only ?? IPAddress.Any, port);
         tcp.Start(32);
         Socket? udp = null;
         try
@@ -79,8 +79,6 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
             udp.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             try { if (OperatingSystem.IsWindows()) udp.IOControl(-1744830452 /* SIO_UDP_CONNRESET */, new byte[] { 0 }, null); } catch (SocketException) { }
             udp.Bind(new IPEndPoint(IPAddress.Any, port));
-            udp.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, new MulticastOption(Group, local));
-            udp.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
             udp.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);
         }
         catch { udp?.Dispose(); tcp.Stop(); throw; }
@@ -88,6 +86,8 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
         _tcp = tcp; _udp = udp;
         var cts = _cts = new CancellationTokenSource();
         lock (_lock) { _peers.Clear(); _wrongPins.Clear(); }
+        _joined.Clear();
+        JoinNetworks();
         _ = Task.Run(() => AcceptLoopAsync(tcp, cts.Token));
         _ = Task.Run(() => HearLoopAsync(udp, cts.Token));
         _ = Task.Run(() => AnnounceLoopAsync(cts.Token));
@@ -113,6 +113,10 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
 
     // ------------------------------------------------------------------------------------ finding devices
 
+    private volatile bool _quiet, _searchNow;
+    /// <summary>Nobody is looking at the app: still found and still listening, but it does not go through all neighbours again and again.</summary>
+    public bool Quiet { get => _quiet; set { if (_quiet && !value) _searchNow = true; _quiet = value; } }
+
     private async Task AnnounceLoopAsync(CancellationToken ct)
     {
         byte[] hello = JsonSerializer.SerializeToUtf8Bytes(SelfInfo(announce: true), Ls.Json);
@@ -120,13 +124,67 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
         {
             for (int i = 0; ; i++)
             {
-                try { if (_udp is { } u) await u.SendToAsync(hello, SocketFlags.None, new IPEndPoint(Group, _port), ct).ConfigureAwait(false); }
-                catch (SocketException) { /* link is down for a moment */ }
+                JoinNetworks();
+                Multicast(hello);
                 Expire();
+                // Many routers do not pass multicast between Wi-Fi devices. While nobody is found, ask every neighbour, as LocalSend itself does.
+                bool alone; lock (_lock) alone = _peers.Count == 0;
+                bool now = _searchNow; _searchNow = false;
+                if (alone && _only == null && (now || i == 3 || !_quiet && i > 3 && i < 40 && i % 6 == 3 || i % (_quiet ? 60 : 30) == 3)) await SearchAsync(ct).ConfigureAwait(false);
                 await Task.Delay(i < 3 ? 700 : 10_000, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    /// <summary>Joins the multicast group on adapters that appeared since the last time.</summary>
+    private void JoinNetworks()
+    {
+        var now = LocalNet.Use(_only);
+        lock (_joined)
+        {
+            _joined.RemoveWhere(j => !now.Contains(j));
+            foreach (var a in now)
+                if (!_joined.Contains(a))
+                    try { _udp?.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, new MulticastOption(Group, a)); _joined.Add(a); }
+                    catch (SocketException) { _joined.Add(a); /* already a member, or an adapter without multicast */ }
+                    catch (ObjectDisposedException) { }
+        }
+    }
+
+    private readonly object _sending = new();
+    private void Multicast(byte[] message)
+    {
+        lock (_sending)
+            foreach (var a in LocalNet.Use(_only))
+                try
+                {
+                    if (_udp is not { } u) return;
+                    u.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, a.GetAddressBytes());
+                    u.SendTo(message, new IPEndPoint(Group, _port));
+                }
+                catch (SocketException) { /* this link is down for a moment */ }
+                catch (ObjectDisposedException) { return; }
+    }
+
+    /// <summary>Knocks on the LocalSend port of every address in the small networks around this PC.</summary>
+    private async Task SearchAsync(CancellationToken ct)
+    {
+        var targets = LocalNet.Addresses().SelectMany(LocalNet.Neighbours).Distinct().Take(1024).ToList();
+        await Parallel.ForEachAsync(targets, new ParallelOptions { MaxDegreeOfParallelism = 64, CancellationToken = ct }, async (address, token) =>
+        {
+            try
+            {
+                using (var tcp = new TcpClient(AddressFamily.InterNetwork))
+                {
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    limit.CancelAfter(700);
+                    await tcp.ConnectAsync(address, _port, limit.Token).ConfigureAwait(false);
+                }
+                await ProbeAsync(address, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException or ObjectDisposedException) { }
+        }).ConfigureAwait(false);
     }
 
     private async Task HearLoopAsync(Socket udp, CancellationToken ct)
@@ -160,8 +218,7 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
             if (r.IsSuccessStatusCode) return;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException) { }
-        try { if (_udp is { } u) await u.SendToAsync(JsonSerializer.SerializeToUtf8Bytes(SelfInfo(announce: false), Ls.Json), SocketFlags.None, new IPEndPoint(Group, _port), ct).ConfigureAwait(false); }
-        catch (Exception ex) when (ex is SocketException or OperationCanceledException or ObjectDisposedException) { }
+        if (!ct.IsCancellationRequested) Multicast(JsonSerializer.SerializeToUtf8Bytes(SelfInfo(announce: false), Ls.Json));
     }
 
     /// <summary>For networks that block multicast: asks one address directly. True if a device answered.</summary>
@@ -188,7 +245,7 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
     private bool Remember(LsInfo i, IPAddress address)
     {
         if (!IsRunning || i.Fingerprint is not { Length: 64 } fp || !fp.All(char.IsAsciiHexDigit)) return false;      // no certificate = no encryption
-        if (string.Equals(fp, _cert.Fingerprint, StringComparison.OrdinalIgnoreCase) || address.Equals(_local)) return false;
+        if (string.Equals(fp, _cert.Fingerprint, StringComparison.OrdinalIgnoreCase) || address.Equals(_only) || _only == null && LocalNet.IsMine(address)) return false;
         if (i.Port is < 1 or > 65535 || i.Protocol != "https" || address.AddressFamily != AddressFamily.InterNetwork) return false;
 
         string name = Ls.Clean(i.Alias, 48, address.ToString()), model = Ls.Clean(i.DeviceModel, 32, "");

@@ -15,7 +15,7 @@ public sealed class AppSettings
     public string DownloadFolder { get; set; } = AppPaths.DefaultDownloadDir;
 
     /// <summary>Minutes of inactivity after which Transfer Mode reverts automatically. 0 = never.</summary>
-    public int AutoRevertMinutes { get; set; } = 15;
+    public int AutoRevertMinutes { get; set; } = 60;
 
     public int TransferPort { get; set; } = 45600;
     public int DiscoveryPort { get; set; } = 45601;
@@ -30,6 +30,9 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; } = true;
     /// <summary>The "AirBridge keeps running here" hint was shown.</summary>
     public bool TrayHintShown { get; set; }
+
+    /// <summary>Turn Transfer Mode on when AirBridge starts, if that is possible without an administrator prompt.</summary>
+    public bool ReadyAtStart { get; set; } = true;
 
     /// <summary>Windows notification at the end of a transfer.</summary>
     public bool Notifications { get; set; } = true;
@@ -77,7 +80,8 @@ public sealed class AppSettings
     internal void Upgrade()
     {
         if (Version < 3) CloseToTray = true;
-        Version = 3;
+        if (Version < 4 && AutoRevertMinutes == 15) AutoRevertMinutes = 60;       // 15 minutes ended transfers that were still being prepared
+        Version = 4;
     }
 
     public void Normalize()

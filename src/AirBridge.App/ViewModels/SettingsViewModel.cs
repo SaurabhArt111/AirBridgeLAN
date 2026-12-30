@@ -30,6 +30,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _menuStatus = "";
     [ObservableProperty] private bool _menuInstalled;
     [ObservableProperty] private bool _startWithWindows;
+    [ObservableProperty] private bool _readyAtStart;
+    /// <summary>Comes from Windows Firewall itself.</summary>
+    [ObservableProperty] private bool _allowed;
     [ObservableProperty] private bool _integrationReady;
     [ObservableProperty] private string _integrationMessage = "";
     private bool _syncing;
@@ -89,7 +92,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var s = _store.Current;
         ThemeIndex = s.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
         DownloadFolder = s.DownloadFolder;
-        AutoRevertMinutes = s.AutoRevertMinutes;
+        AutoRevertMinutes = s.AutoRevertMinutes; ReadyAtStart = s.ReadyAtStart;
         TransferPort = s.TransferPort;
         DiscoveryPort = s.DiscoveryPort;
         ParallelStreams = s.ParallelStreams;
@@ -127,6 +130,29 @@ public sealed partial class SettingsViewModel : ObservableObject
         Persist();
         if (!_loading && App.Tray is { } tray && !tray.SetHotkey(value)) IntegrationMessage = "Ctrl+Alt+B is already used by another program.";
     }
+    partial void OnReadyAtStartChanged(bool value) => Persist();
+    partial void OnAllowedChanged(bool value) { if (!_syncing) _ = ChangeAllowedAsync(value); }
+
+    private async Task ChangeAllowedAsync(bool on)
+    {
+        IntegrationMessage = "";
+        try
+        {
+            await _helper.SetAllowedAsync(on).ConfigureAwait(true);
+            _audit.Log(AuditCategory.Security, on ? "FirewallAllowed" : "FirewallRuleRemoved", on ? "AirBridge may receive in local networks without asking each time." : "The lasting firewall rules were removed.");
+            if (!on && _controller.IsLight) await _controller.DeactivateAsync("firewall rule removed").ConfigureAwait(true);
+        }
+        catch (Exception ex) { IntegrationMessage = ex.Message; }
+        await LoadAllowedAsync().ConfigureAwait(true);
+        await _shell.CheckPermissionAsync().ConfigureAwait(true);
+    }
+
+    private async Task LoadAllowedAsync()
+    {
+        bool allowed = await Task.Run(FirewallService.IsPermanentlyAllowed).ConfigureAwait(true);
+        _syncing = true; Allowed = allowed; _syncing = false;
+    }
+
     partial void OnAutoRevertMinutesChanged(double value) => Persist();
     partial void OnTransferPortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
     partial void OnDiscoveryPortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
@@ -144,6 +170,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.Theme = ThemeService.Serialize(SelectedTheme);
         s.DownloadFolder = DownloadFolder;
         s.AutoRevertMinutes = SafeInt(AutoRevertMinutes, s.AutoRevertMinutes);
+        s.ReadyAtStart = ReadyAtStart;
         s.TransferPort = SafeInt(TransferPort, s.TransferPort);
         s.DiscoveryPort = SafeInt(DiscoveryPort, s.DiscoveryPort);
         s.AutoTuneStreams = AutoTuneStreams;
@@ -168,6 +195,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _syncing = true;
         StartWithWindows = WindowsIntegration.StartWithWindows;
         _syncing = false;
+        await LoadAllowedAsync().ConfigureAwait(true);
         if (!WindowsIntegration.IsAvailable)
         {
             MenuStatus = "Only available in the installed version. Run Publish-AirBridge.bat, then the Setup it creates.";

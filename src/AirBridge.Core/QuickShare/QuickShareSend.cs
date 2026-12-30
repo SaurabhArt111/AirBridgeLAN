@@ -53,7 +53,7 @@ internal sealed class QuickShareSend
         try
         {
             _job.SetStatus(TransferStatus.Preparing);
-            _job.LinkText = LinkInfo.FindByLocalAddress(_svc.LocalAddress) is { } nic ? LinkInfo.Describe(nic) : "";
+            _job.LinkText = LocalNet.LinkTowards(_peer.Address);
             byte[]? text = _text != null ? Encoding.UTF8.GetBytes(_text) : null;
             if (text != null) _job.SetManifest(new() { new FileProgress { Path = "Text", Size = text.Length } }, text.Length, "Text");
             else

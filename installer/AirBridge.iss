@@ -16,7 +16,7 @@
 
 #define AppName "AirBridge LAN"
 #define AppExe  "AirBridge.exe"
-#define AppVer  "1.3.0"
+#define AppVer  "1.4.0"
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #define Integration "-NoProfile -ExecutionPolicy Bypass -File """"{app}\AirBridge-Integration.ps1"""" -Action "
 
@@ -48,8 +48,9 @@ UsedUserAreasWarning=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
+Name: "firewall"; Description: "&Allow AirBridge in Windows Firewall, for local networks only (recommended: other devices then find this PC, and no permission question appears each time)"; GroupDescription: "Receiving:"
 Name: "contextmenu"; Description: "Add ""Send with &AirBridge"" to the right-click menu of files and folders"; GroupDescription: "Quick sending:"
-Name: "autostart"; Description: "&Start with Windows, hidden in the notification area (Ctrl+Alt+B opens it; Transfer Mode stays off)"; GroupDescription: "Quick sending:"
+Name: "autostart"; Description: "&Start with Windows, hidden in the notification area (Ctrl+Alt+B opens it)"; GroupDescription: "Quick sending:"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "AirBridge.ShellExt.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -60,6 +61,9 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: 
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "AirBridgeLAN.App"; Tasks: desktopicon
 
 [Run]
+; Setup already has administrator rights, so nobody has to be asked again later.
+Filename: "{app}\{#AppExe}"; Parameters: "--firewall add"; Flags: runhidden waituntilterminated; StatusMsg: "Allowing AirBridge in Windows Firewall..."; Tasks: firewall
+Filename: "{app}\{#AppExe}"; Parameters: "--firewall remove"; Flags: runhidden waituntilterminated; Tasks: not firewall
 Filename: "{#PS}"; Parameters: "{#Integration}InstallMenu"; Flags: runhidden waituntilterminated; StatusMsg: "Adding the right-click menu entry..."; Tasks: contextmenu
 Filename: "{#PS}"; Parameters: "{#Integration}RemoveMenu"; Flags: runhidden waituntilterminated; Tasks: not contextmenu
 ; Version 1.1 started itself through an elevated scheduled task: always remove that.
@@ -83,4 +87,5 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\AirBridgeLAN.App"; ValueType: none; Flags: uninsdeletekey dontcreatekey
 
 [UninstallRun]
+Filename: "{app}\{#AppExe}"; Parameters: "--firewall remove"; Flags: runhidden waituntilterminated; RunOnceId: "AirBridgeFirewall"
 Filename: "{#PS}"; Parameters: "{#Integration}RemoveAll"; Flags: runhidden waituntilterminated; RunOnceId: "AirBridgeIntegration"

@@ -30,6 +30,10 @@ internal sealed class ReceiveSession
         public bool Dirty;
         public SafeFileHandle? Handle;
         public int Attempts;
+        /// <summary>Why this file is left out from the start.</summary>
+        public string? Skip;
+        /// <summary>Saving a part of it failed; the file is judged when it is complete.</summary>
+        public string? WriteError;
         public readonly object Lock = new();
         /// <summary>Held while the file is flushed for the resume state or closed for verification - never both at once.
         /// (An in-flight flush keeps the exclusive handle open; verifying at that moment failed with a sharing violation.)
@@ -69,6 +73,7 @@ internal sealed class ReceiveSession
     private bool _senderCanRetry;
     private const int MaxAttempts = 3;
     private readonly Channel<RecvFile> _verifyQueue = Channel.CreateUnbounded<RecvFile>();
+    private readonly SemaphoreSlim _oneBigFile = new(1, 1);
     private readonly TaskCompletionSource _allDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _userCancelled, _remoteCancelled, _interrupted, _finishedOk;
     private Exception? _dataError;          // first failure on any data connection (the real cause behind a later cancellation)
@@ -139,11 +144,21 @@ internal sealed class ReceiveSession
                 throw new InvalidDataException("Unsupported protocol version.");
 
             string nonceR = PairingCode.NewNonce();
-            await _ctl.SendAsync(new Msg { T = "hello_ack", V = Proto.Version, DeviceId = _svc.Self.Id, Name = _svc.Self.Name, Os = _svc.Self.Os, Nonce = nonceR }, ct).ConfigureAwait(false);
+            await _ctl.SendAsync(new Msg { T = "hello_ack", V = Proto.Version, Caps = Proto.Caps, DeviceId = _svc.Self.Id, Name = _svc.Self.Name, Os = _svc.Self.Os, Nonce = nonceR }, ct).ConfigureAwait(false);
             string code = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, _peerFp, _hello.Nonce!, nonceR));
             _job.PairingCode = code;
 
-            var req = await _ctl.ReceiveAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+            var list = new List<FileEntry>();
+            Msg req;
+            for (int waits = 0; ;)
+            {
+                req = await _ctl.ReceiveAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+                if (req.T == "wait" && ++waits < 1000) { _svc.TouchActivity(); continue; }        // the sender reads a big folder
+                if (req.T != "files" || req.Files == null) break;
+                list.AddRange(req.Files);
+                if (list.Count > Proto.MaxFiles) throw new InvalidDataException("Invalid transfer request.");
+            }
+            if (req.Files == null) req.Files = list; else if (list.Count > 0) throw new InvalidDataException("Invalid transfer request.");
             if (req.T != "request" || req.Files == null || req.Files.Count == 0 || req.Files.Count > Proto.MaxFiles)
                 throw new InvalidDataException("Invalid transfer request.");
 
@@ -157,12 +172,16 @@ internal sealed class ReceiveSession
             Directory.CreateDirectory(root);
             string? invalid = PrepareFiles(req.Files, root);
             long total = req.Files.Sum(f => f.Size);
+            var items = IncomingItem.Summarize(req.Files.Select(f => (f.Path, f.Size)));
             _job.SetManifest(_files.Select(f => new FileProgress { Id = f.Entry.Id, Path = f.Entry.Path, Size = f.Entry.Size }).ToList(), total,
-                req.Files.Count == 1 ? req.Files[0].Path : $"{req.Files.Count:N0} files");
+                TitleOf(items, req.Files.Count));
+            foreach (var f in _files.Where(f => f.Skip != null)) { _job.Files[f.Entry.Id].Status = FileStatus.Skipped; _job.Files[f.Entry.Id].Error = f.Skip; }
+            _resolved = _files.Count(f => f.Skip != null);
             _svc.Register(_job);
             registered = true;
             _job.SetStatus(TransferStatus.WaitingForAccept);
 
+            if (invalid == null && _resolved == _files.Length) invalid = "None of the file names can be used on the receiving PC.";
             if (invalid != null) { await Decline(invalid, ct).ConfigureAwait(false); return; }
             string from = _svc.Settings.Current.ReceiveFrom;
             if (from == "Nobody" || from == "Trusted" && !_svc.Audit.IsTrusted(_peerFp))
@@ -171,7 +190,7 @@ internal sealed class ReceiveSession
                 return;
             }
 
-            long resumed = _files.Sum(f => ChunksBytes(f));
+            long resumed = _files.Sum(f => f.Skip != null ? f.Entry.Size : ChunksBytes(f));
             _job.ResumedBytes = resumed; _job.SetBytes(resumed);
             foreach (var f in _files.Where(f => f.AlreadyPresent)) _job.Files[f.Entry.Id].FullyResumed = true;
 
@@ -196,7 +215,7 @@ internal sealed class ReceiveSession
                     Job = _job, PeerName = _job.PeerName, PeerOs = Clean(_hello.Os, 64, ""), PeerAddress = _job.PeerAddress,
                     PeerMac = ArpHelper.TryResolveMac(_remote.Address), Fingerprint = _peerFp, PairingCode = code,
                     FileCount = req.Files.Count, TotalBytes = total, PeerIsTrusted = false,
-                    SampleNames = req.Files.Take(5).Select(f => f.Path).ToList(), Items = IncomingItem.Summarize(req.Files.Select(f => (f.Path, f.Size))),
+                    SampleNames = req.Files.Take(5).Select(f => f.Path).ToList(), Items = items,
                 };
                 _job.PeerMac = request.PeerMac;
                 try { decision = await handler(request).WaitAsync(TimeSpan.FromMinutes(2), ct).ConfigureAwait(false); }
@@ -227,14 +246,16 @@ internal sealed class ReceiveSession
             // Verification runs beside the network, so reading a big file back never stalls the incoming data.
             for (int i = 0, n = Math.Clamp(Environment.ProcessorCount / 4, 2, 4); i < n; i++)
             {
-                var v = Task.Run(() => VerifyLoopAsync(ct));
+                // Several small files are checked at a time; big ones one after another (a hard disk would only seek otherwise).
+                var v = Task.WhenAll(Enumerable.Range(0, Math.Clamp(Environment.ProcessorCount / 2, 2, 6)).Select(_ => Task.Run(() => VerifyLoopAsync(ct))));
                 lock (_dataTasks) _dataTasks.Add(v);
             }
             var resume = _files.Where(f => f.DoneCount > 0).Select(f => new ResumeEntry
             {
-                Id = f.Entry.Id, Complete = f.DoneCount == f.ChunkCount && f.ChunkCount > 0, Done = Bits.Encode(f.Done),
+                Id = f.Entry.Id, Complete = f.DoneCount == f.ChunkCount && f.ChunkCount > 0, Done = f.DoneCount == f.ChunkCount && f.ChunkCount > 0 && _hello.Caps >= 1 ? null : Bits.Encode(f.Done),
             }).ToList();
-            await _ctl.SendAsync(new Msg { T = "accept", SessionId = _sessionId, Token = _token, Streams = streams, ChunkSize = _chunkSize, Resume = resume }, ct).ConfigureAwait(false);
+            await _ctl.SendAsync(new Msg { T = "accept", SessionId = _sessionId, Token = _token, Streams = streams, ChunkSize = _chunkSize, Resume = resume,
+                Skip = _resolved == 0 ? null : _files.Where(f => f.Skip != null).Select(f => new SkipEntry { Id = f.Entry.Id, Reason = f.Skip! }).ToList() }, ct).ConfigureAwait(false);
 
             _job.SetStatus(TransferStatus.Transferring);
             var saver = Task.Run(() => SaveStateLoopAsync(ct));
@@ -263,6 +284,7 @@ internal sealed class ReceiveSession
             try { _tcp.Dispose(); } catch { }
             foreach (var d in _disposables) try { d.Dispose(); } catch { }
             if (registered) { if (_job.IsFinished || _job.Status == TransferStatus.Interrupted) _svc.LogJob(_job); }
+            if (_job.Status == TransferStatus.Completed) { _files = Array.Empty<RecvFile>(); _job.Trim(); }
         }
     }
 
@@ -305,11 +327,17 @@ internal sealed class ReceiveSession
             var e = entries[i];
             if (e.Id != i || e.Size < 0) return "Invalid file list.";
             string? requested = SafePath.Resolve(root, _svc.Settings.Current.SortReceived ? ReceivedFolder.Sorted(e.Path) : e.Path);
-            if (requested == null) return $"Unsafe or invalid file name rejected: {Truncate(e.Path)}";
-            if (!seen.Add(requested)) return $"Duplicate file name in the list: {Truncate(e.Path)}";
+            string? problem = requested == null ? $"Unsafe or invalid file name rejected: {Truncate(e.Path)}" : !seen.Add(requested) ? $"Duplicate file name in the list: {Truncate(e.Path)}" : null;
+            if (problem != null && _hello.Caps < 1) return problem;
+            if (problem != null)
+            {
+                // The sender understands that single files are left out.
+                files[i] = new RecvFile { Entry = e, Skip = requested == null ? "name not possible here" : "same name twice", Finalizing = true, ChunkCount = Bits.ChunkCount(e.Size, _chunkSize), Done = Array.Empty<bool>() };
+                continue;
+            }
 
             e.MTimeTicks = Math.Clamp(e.MTimeTicks, DateTime.MinValue.Ticks + TimeSpan.TicksPerDay, DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay);
-            var f = new RecvFile { Entry = e, RequestedPath = requested, StatePath = requested + ".abstate", ChunkCount = Bits.ChunkCount(e.Size, _chunkSize) };
+            var f = new RecvFile { Entry = e, RequestedPath = requested!, StatePath = requested + ".abstate", ChunkCount = Bits.ChunkCount(e.Size, _chunkSize) };
             f.Done = new bool[f.ChunkCount];
 
             if (File.Exists(requested) && new FileInfo(requested) is { } fi && fi.Length == e.Size && fi.LastWriteTimeUtc.Ticks == e.MTimeTicks)
@@ -324,7 +352,7 @@ internal sealed class ReceiveSession
             }
             else
             {
-                f.FinalPath = SafePath.UniqueName(requested); f.PartPath = f.FinalPath + ".abpart";
+                f.FinalPath = SafePath.UniqueName(requested!); f.PartPath = f.FinalPath + ".abpart";
             }
             files[i] = f;
         }
@@ -385,6 +413,10 @@ internal sealed class ReceiveSession
                     TryFinalize(f);
                     break;
                 }
+                case "skip":
+                    if ((uint)m.FileId >= (uint)_files.Length) throw new InvalidDataException("Bad skip message.");
+                    await SkipAsync(_files[m.FileId], Clean(m.Error, 120, "cannot be read")).ConfigureAwait(false);
+                    break;
                 case "pause": _job.SetStatus(TransferStatus.Paused); break;
                 case "resume": _job.SetStatus(TransferStatus.Transferring); break;
                 case "cancel": _remoteCancelled = true; throw new OperationCanceledException();
@@ -393,12 +425,38 @@ internal sealed class ReceiveSession
         }
     }
 
+    private static string TitleOf(IReadOnlyList<IncomingItem> items, int files) =>
+        items.Count != 1 ? $"{files:N0} files" : items[0].IsFolder ? $"{items[0].Name} ({files:N0} file{(files == 1 ? "" : "s")})" : items[0].Name;
+
+    /// <summary>The sender cannot read this file: remove what has arrived of it and go on.</summary>
+    private async Task SkipAsync(RecvFile f, string why)
+    {
+        long have;
+        lock (f.IoLock) lock (f.Lock)
+        {
+            if (f.Finalizing) return;
+            f.Finalizing = true; f.Dirty = false;
+            have = ChunksBytes(f);
+            try { f.Handle?.Dispose(); } catch { }
+            f.Handle = null;
+            if (!f.AlreadyPresent) { try { File.Delete(f.PartPath); } catch { } try { File.Delete(f.StatePath); } catch { } }
+        }
+        var prog = _job.Files[f.Entry.Id];
+        prog.Status = FileStatus.Skipped; prog.Error = why; prog.CompletedUtc = DateTime.UtcNow;
+        _job.AddBytes(f.Entry.Size - have);
+        _svc.LogFile(_job, prog, "Warning");
+        await TrySend(new Msg { T = "fileresult", FileId = f.Entry.Id, Ok = false, Reason = "skipped", Error = why }).ConfigureAwait(false);
+        Interlocked.Increment(ref _resolved);
+        await CompleteIfDoneAsync().ConfigureAwait(false);
+    }
+
     /// <summary>Called after every file result. Exactly one caller sees "all files resolved" and sends "done".</summary>
     private async Task CompleteIfDoneAsync()
     {
         if (Volatile.Read(ref _resolved) != _files.Length) return;
         if (Interlocked.Exchange(ref _doneSent, 1) == 1) return;
-        bool ok = Volatile.Read(ref _failedFiles) == 0;
+        bool ok = Volatile.Read(ref _failedFiles) == 0 && _job.Files.Any(x => x.Status == FileStatus.Verified);
+        if (ok) _job.NoteSkipped();
         await TrySend(new Msg { T = "done", Ok = ok }).ConfigureAwait(false);
         _job.SetStatus(ok ? TransferStatus.Completed : TransferStatus.Failed, ok ? null : _job.FailureText());
         _allDone.TrySetResult();
@@ -456,25 +514,36 @@ internal sealed class ReceiveSession
     /// <summary>New file: create + preallocate (less fragmentation, fails early when the disk is full). Resumed file: reopen as is.</summary>
     private static SafeFileHandle OpenPartFile(RecvFile f)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(f.PartPath)!);
         if (File.Exists(f.PartPath))
         {
             var existing = File.OpenHandle(f.PartPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous);
             if (RandomAccess.GetLength(existing) != f.Entry.Size) RandomAccess.SetLength(existing, f.Entry.Size);
             return existing;
         }
-        return File.OpenHandle(f.PartPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous, f.Entry.Size);
+        SafeFileHandle New() => File.OpenHandle(f.PartPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous, f.Entry.Size);
+        try { return New(); }
+        catch (DirectoryNotFoundException) { Directory.CreateDirectory(Path.GetDirectoryName(f.PartPath)!); return New(); }
     }
 
     private async Task WriteChunkAsync(RecvFile f, int idx, byte[] buf, int len, CancellationToken ct)
     {
-        SafeFileHandle h;
-        lock (f.Lock)
+        try
         {
-            if (f.Finalizing || _discardState) return;           // cancelled: do not create the partial file again
-            h = f.Handle ??= OpenPartFile(f);
+            SafeFileHandle h;
+            lock (f.Lock)
+            {
+                if (f.Finalizing || _discardState) return;           // cancelled: do not create the partial file again
+                h = f.Handle ??= OpenPartFile(f);
+            }
+            await RandomAccess.WriteAsync(h, buf.AsMemory(0, len), (long)idx * _chunkSize, ct).ConfigureAwait(false);
+            if (f.ChunkCount == 1) lock (f.Lock) { f.Handle?.Dispose(); f.Handle = null; }     // thousands of small files must not stay open until it is their turn to be checked
         }
-        await RandomAccess.WriteAsync(h, buf.AsMemory(0, len), (long)idx * _chunkSize, ct).ConfigureAwait(false);
+        catch (ObjectDisposedException) when (f.Finalizing) { return; }            // left out in this very moment
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && !IsDiskFull(ex) && !ct.IsCancellationRequested)
+        {
+            // An antivirus or a protected folder refuses this one file: note it and let the others arrive.
+            f.WriteError ??= ex.Message;
+        }
 
         bool fresh;
         lock (f.Lock)
@@ -490,6 +559,8 @@ internal sealed class ReceiveSession
         TryFinalize(f);
     }
 
+    private static bool IsDiskFull(Exception ex) => (ex.HResult & 0xFFFF) is 112 or 39 || !OperatingSystem.IsWindows() && ex.HResult == 28;
+
     // ------------------------------------------------------------------------------------ verification
 
     private void TryFinalize(RecvFile f)
@@ -504,7 +575,14 @@ internal sealed class ReceiveSession
 
     private async Task VerifyLoopAsync(CancellationToken ct)
     {
-        try { await foreach (var f in _verifyQueue.Reader.ReadAllAsync(ct).ConfigureAwait(false)) await FinalizeFileAsync(f).ConfigureAwait(false); }
+        try { await foreach (var f in _verifyQueue.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                bool big = f.Entry.Size > 16 << 20;
+                if (big) await _oneBigFile.WaitAsync(ct).ConfigureAwait(false);
+                try { await FinalizeFileAsync(f).ConfigureAwait(false); }
+                finally { if (big) _oneBigFile.Release(); }
+            }
+        }
         catch (OperationCanceledException) { }
         // Anything still queued was fully received but not verified: keep its resume state.
         while (_verifyQueue.Reader.TryRead(out var f)) lock (f.Lock) { f.Finalizing = false; f.Dirty = true; }
@@ -528,11 +606,11 @@ internal sealed class ReceiveSession
         {
             try { f.Handle?.Dispose(); } catch { }
             f.Handle = null;
-            if (f.AlreadyPresent) _job.ResumedBytes -= f.Entry.Size;
+            if (f.AlreadyPresent) lock (_verifyQueue) _job.ResumedBytes -= f.Entry.Size;
             else { try { File.Delete(f.PartPath); } catch { } }
             f.AlreadyPresent = false;
             f.FinalPath = SafePath.UniqueName(f.RequestedPath); f.PartPath = f.FinalPath + ".abpart";
-            Array.Clear(f.Done); f.DoneCount = 0; f.ExpectedHash = null; f.Dirty = false;
+            Array.Clear(f.Done); f.DoneCount = 0; f.ExpectedHash = null; f.Dirty = false; f.WriteError = null;
             f.Finalizing = false;
         }
         _job.AddBytes(-f.Entry.Size);
@@ -542,7 +620,7 @@ internal sealed class ReceiveSession
     {
         var prog = _job.Files[f.Entry.Id];
         prog.StartedUtc ??= DateTime.UtcNow;
-        prog.Status = FileStatus.Verifying; _job.Raise();
+        prog.Status = FileStatus.Verifying; if (f.ChunkCount > 1) _job.Raise();
         bool ok = false; string actual = "", reason = "mismatch";
         string? error = null;
         f.Attempts++;
@@ -550,12 +628,14 @@ internal sealed class ReceiveSession
         {
             lock (f.IoLock) lock (f.Lock)
             {
-                if (f.Handle != null) { try { RandomAccess.FlushToDisk(f.Handle); } catch { } f.Handle.Dispose(); f.Handle = null; }
+                // Forcing every small file to the disk one by one would make folders with many files several times slower.
+                if (f.Handle != null) { if (f.ChunkCount > 1) try { RandomAccess.FlushToDisk(f.Handle); } catch { } f.Handle.Dispose(); f.Handle = null; }
             }
+            if (f.WriteError != null) { try { File.Delete(f.PartPath); } catch { } throw new IOException(f.WriteError); }
             string path = f.AlreadyPresent ? f.FinalPath : f.PartPath;
             if (!f.AlreadyPresent && f.Entry.Size == 0 && !File.Exists(path)) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.Create(path).Dispose(); }
 
-            await using (var fs = await WhenUnlockedAsync(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20, FileOptions.SequentialScan | FileOptions.Asynchronous), _cts.Token).ConfigureAwait(false))
+            await using (var fs = await WhenUnlockedAsync(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, (int)Math.Clamp(f.Entry.Size, 4096, 1 << 20), FileOptions.SequentialScan | FileOptions.Asynchronous), _cts.Token).ConfigureAwait(false))
                 actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, _cts.Token).ConfigureAwait(false)).ToLowerInvariant();
             ok = actual == f.ExpectedHash;
 
@@ -573,7 +653,7 @@ internal sealed class ReceiveSession
             }
         }
         catch (OperationCanceledException) { lock (f.Lock) { f.Finalizing = false; f.Dirty = true; } throw; }
-        catch (Exception ex) { ok = false; reason = "io"; error = "could not be checked on the receiving PC: " + ex.Message; }
+        catch (Exception ex) { ok = false; reason = "io"; error = "could not be saved or checked on the receiving PC: " + ex.Message; }
         if (!ok) error ??= "SHA-256 does not match the original";
 
         prog.Sha256 = ok ? actual : f.ExpectedHash;
@@ -592,7 +672,7 @@ internal sealed class ReceiveSession
         if (!ok) Interlocked.Increment(ref _failedFiles);
         _svc.LogFile(_job, prog, ok ? "OK" : "Error");
         await TrySend(new Msg { T = "fileresult", FileId = f.Entry.Id, Ok = ok, Sha256 = ok ? actual : null, Reason = ok ? null : reason, Error = error }).ConfigureAwait(false);
-        _job.Raise();
+        if (_files.Length <= 2000) _job.Raise();          // the regular updates are enough for big folders
         Interlocked.Increment(ref _resolved);        // only AFTER the result was sent, so "done" can never overtake a fileresult
         await CompleteIfDoneAsync().ConfigureAwait(false);
     }
@@ -621,7 +701,7 @@ internal sealed class ReceiveSession
             bool[] copy; SafeFileHandle? h;
             lock (f.Lock)
             {
-                if (!f.Dirty || f.Finalizing || f.AlreadyPresent || f.DoneCount == 0) return;
+                if (!f.Dirty || f.Finalizing || f.AlreadyPresent || f.DoneCount == 0 || f.WriteError != null) return;
                 copy = (bool[])f.Done.Clone();     // snapshot BEFORE the flush: everything in it is already written
                 f.Dirty = false; h = f.Handle;
             }

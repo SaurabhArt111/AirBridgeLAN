@@ -12,6 +12,7 @@ namespace AirBridge.App;
 ///   AirBridge.exe --tray                     start hidden in the notification area (start with Windows, right-click menu)
 ///   AirBridge.exe &lt;paths...&gt;                 pre-select these files for sending
 ///   AirBridge.exe --autostart on|off         used by Setup, runs as the person who started it
+///   AirBridge.exe --firewall add|remove      used by Setup and uninstall, which already have administrator rights
 ///   AirBridge.exe --helper &lt;pipe&gt; &lt;pid&gt;      elevated, no window: changes and restores the network settings for the app &lt;pid&gt;
 /// </summary>
 public static class Program
@@ -53,6 +54,12 @@ public static class Program
         if (HelperServer.TryParseArgs(args, out string pipe, out int appPid))
             return HelperHost.RunAsync(pipe, appPid, (audit, store) => new NetworkStateManager(audit, new FirewallService(), store), WindowsIntegration.ChangeMenuAsAdminAsync).GetAwaiter().GetResult();
         if (args is ["--autostart", var value]) { WindowsIntegration.StartWithWindows = value == "on"; return 0; }
+
+        if (args is ["--firewall", var change])
+        {
+            try { new FirewallService().SetPermanent(change == "add"); return 0; }
+            catch (Exception) { return 1; }                 // Settings shows the state and offers it again
+        }
 
         StartedInTray = args.Contains(TrayArg);
 

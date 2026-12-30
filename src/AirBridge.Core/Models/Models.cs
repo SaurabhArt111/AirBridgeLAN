@@ -70,6 +70,13 @@ public sealed class Peer
     public string Fingerprint { get; set; } = "";
     public DateTime LastSeenUtc { get; set; }
     public DateTime FirstSeenUtc { get; set; }
+
+    /// <summary>Further addresses of the same PC (cable and Wi-Fi at the same time).</summary>
+    public IReadOnlyList<IPAddress> OtherAddresses { get; set; } = Array.Empty<IPAddress>();
+    /// <summary>False: we see its announcements, but it accepts no connection. Null = not known yet.</summary>
+    public bool? Reachable { get; set; }
+    /// <summary>False: it does not receive our announcements. Null = not known (AirBridge before 1.4 does not say).</summary>
+    public bool? HearsUs { get; set; }
 }
 
 public sealed class AdapterCandidate

@@ -91,6 +91,7 @@ public static class LinkInfo
     public static bool IsLikelyVirtual(NetworkInterface nic)
     {
         string d = (nic.Description + " " + nic.Name).ToLowerInvariant();
+        if (d.Contains("wi-fi direct")) return false;          // "Microsoft Wi-Fi Direct Virtual Adapter": the mobile hotspot of this PC
         string[] markers = { "virtual", "vmware", "virtualbox", "hyper-v", "vethernet", "tap-", "tap ", "loopback",
             "bluetooth", "npcap", "wan miniport", "tunnel", "vpn", "wireguard", "tailscale", "zerotier", "docker", "wsl" };
         return markers.Any(d.Contains);

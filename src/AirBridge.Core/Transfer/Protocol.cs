@@ -16,6 +16,12 @@ namespace AirBridge.Core.Transfer;
 ///        retry=true (only when request.canRetry was set): the receiver wants that one file again, in the same session.
 ///    either: pause / resume / cancel / error{error}           R→S done{ok}
 ///
+///  Since 1.4, only if both sides say "caps":1 in hello / hello_ack:
+///    S→R wait{}                               still reading a big folder, please stay
+///    S→R files{files[]}*, then request{}      a long list in parts instead of one huge message
+///    R→S accept{skip[]}                       names this PC cannot store
+///    S→R skip{fileId,error}                   the file cannot be read (in use, gone); answered by fileresult{reason:"skipped"}
+///
 ///  DATA connections (N of them, opened by the sender after "accept"):
 ///    first message = control-framed data_hello{sessionId,token,fileId=streamIndex}; receiver answers ok.
 ///    then binary frames: [int32 fileId][int32 chunkIndex][int32 length][length bytes]; fileId = -1 ends the stream.
@@ -23,6 +29,9 @@ namespace AirBridge.Core.Transfer;
 internal static class Proto
 {
     public const int Version = 1;
+    /// <summary>Extensions this version understands; older versions send nothing (0).</summary>
+    public const int Caps = 1;
+    public const int FilesPerPart = 5000;
     public const int MaxControlBytes = 64 * 1024 * 1024;   // a 1M-file manifest still fits
     public const int MaxPreAuthBytes = 4096;
     public const int DataHeaderSize = 12;
@@ -66,6 +75,12 @@ public sealed class ResumeEntry
     public string? Done { get; set; }
 }
 
+public sealed class SkipEntry
+{
+    public int Id { get; set; }
+    public string Reason { get; set; } = "";
+}
+
 /// <summary>One flat message type for the control channel (unused members are omitted on the wire).</summary>
 public sealed class Msg
 {
@@ -75,6 +90,7 @@ public sealed class Msg
     public string? Name { get; set; }
     public string? Os { get; set; }
     public string? Nonce { get; set; }
+    public int Caps { get; set; }
 
     public List<FileEntry>? Files { get; set; }
     public long Total { get; set; }
@@ -86,6 +102,7 @@ public sealed class Msg
     public string? SessionId { get; set; }
     public string? Token { get; set; }
     public List<ResumeEntry>? Resume { get; set; }
+    public List<SkipEntry>? Skip { get; set; }
 
     public int FileId { get; set; }
     public string? Sha256 { get; set; }
@@ -108,6 +125,7 @@ internal sealed class ControlChannel
     public async Task SendAsync(Msg m, CancellationToken ct)
     {
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(m, Proto.Json);
+        if (json.Length > Proto.MaxControlBytes) throw new InvalidOperationException("Too many files in one go for the AirBridge version on the other PC. Install AirBridge 1.4 there, or send the folder in parts.");
         var frame = new byte[4 + json.Length];
         BinaryPrimitives.WriteInt32BigEndian(frame, json.Length);
         json.CopyTo(frame, 4);
@@ -154,11 +172,11 @@ internal static class SafePath
     /// <summary>Returns the absolute path under <paramref name="root"/>, or null when the relative path is unsafe.</summary>
     public static string? Resolve(string root, string rel)
     {
-        if (string.IsNullOrWhiteSpace(rel) || rel.Length > 230 || rel[0] == '/') return null;
+        if (string.IsNullOrWhiteSpace(rel) || rel.Length > 1000 || rel[0] == '/') return null;
         var parts = rel.Split('/');
         foreach (var p in parts)
         {
-            if (p.Length == 0 || p.Length > 120 || p is "." or "..") return null;
+            if (p.Length == 0 || p.Length > 240 || p is "." or "..") return null;
             if (p.EndsWith(' ') || p.EndsWith('.')) return null;
             if (p.IndexOfAny(Invalid) >= 0 || p.Any(char.IsControl)) return null;
             if (Reserved.Contains(Path.GetFileNameWithoutExtension(p))) return null;
@@ -169,7 +187,7 @@ internal static class SafePath
         string rootFull = Path.GetFullPath(root);
         string full = Path.GetFullPath(Path.Combine(new[] { rootFull }.Concat(parts).ToArray()));
         string prefix = rootFull.EndsWith(Path.DirectorySeparatorChar) ? rootFull : rootFull + Path.DirectorySeparatorChar;
-        if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || full.Length > 259) return null;
+        if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || full.Length > 1200) return null;
         return full;
     }
 

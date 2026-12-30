@@ -61,7 +61,7 @@ internal sealed class LocalSendSend
         try
         {
             _job.SetStatus(TransferStatus.Preparing);
-            _job.LinkText = LinkInfo.FindByLocalAddress(_svc.LocalAddress) is { } nic ? LinkInfo.Describe(nic) : "";
+            _job.LinkText = LocalNet.LinkTowards(_peer.Address);
             if (_text == null)
             {
                 var m = await Task.Run(() => Manifest.Build(_paths), ct).ConfigureAwait(false);

@@ -7,8 +7,9 @@ public enum TransferStatus
     Preparing, Connecting, WaitingForAccept, Transferring, Paused, Completed, Failed, Cancelled, Declined, Interrupted
 }
 
-/// <summary><c>Done</c>: complete, but the other side offers no checksum to compare (phones).</summary>
-public enum FileStatus { Pending, Transferring, Verifying, Verified, Done, HashMismatch, Failed }
+/// <summary><c>Done</c>: complete, but the other side offers no checksum to compare (phones).
+/// <c>Skipped</c>: could not be read (or stored under its name) and was left out; the rest of the transfer goes on.</summary>
+public enum FileStatus { Pending, Transferring, Verifying, Verified, Done, HashMismatch, Failed, Skipped }
 
 public sealed class FileProgress
 {
@@ -51,14 +52,18 @@ public sealed class TransferJob
     public string Title { get; private set; } = "Preparing…";
     public TransferStatus Status { get; private set; } = TransferStatus.Preparing;
     public string? Error { get; private set; }
+    /// <summary>Something worth knowing about a completed transfer, e.g. files that were left out.</summary>
+    public string? Note { get; internal set; }
+    /// <summary>Files found so far while a folder is being read.</summary>
+    public int Scanned { get; internal set; }
     /// <summary>Six-digit code both PCs show; the receiver's person confirms they match.</summary>
     public string? PairingCode { get; set; }
 
     public long TotalBytes { get; private set; }
     public long TransferredBytes => Interlocked.Read(ref _bytes);
-    public int FileCount => Files.Count;
-    public int FilesDone => Files.Count(f => f.Status is FileStatus.Verified or FileStatus.Done);
-    public int FilesVerified => Files.Count(f => f.Status == FileStatus.Verified);
+    public int FileCount { get; private set; }
+    public int FilesDone => _trimmed?.Finished ?? Files.Count(f => f.Status is FileStatus.Verified or FileStatus.Done);
+    public int FilesVerified => _trimmed?.Verified ?? Files.Count(f => f.Status == FileStatus.Verified);
     public List<FileProgress> Files { get; private set; } = new();
     public string CurrentFile { get; set; } = "";
 
@@ -97,11 +102,58 @@ public sealed class TransferJob
         }
     }
 
+    public readonly record struct FileCounts(int Verified, int Finished, int Mismatch, int Failed, int Verifying, int Skipped);
+    private FileCounts? _trimmed;
+    private FileCounts _counts;
+    private long _countedAt;
+
+    /// <summary>All counts in one pass. With very many files at most once a second.</summary>
+    public FileCounts Count()
+    {
+        if (_trimmed is { } t) return t;
+        var files = Files;
+        if (files.Count > 5000 && IsActive && Environment.TickCount64 - Interlocked.Read(ref _countedAt) < 1000) return _counts;
+        int verified = 0, done = 0, mismatch = 0, failed = 0, verifying = 0, skipped = 0;
+        foreach (var f in files)
+            switch (f.Status)
+            {
+                case FileStatus.Verified: verified++; break;
+                case FileStatus.Done: done++; break;
+                case FileStatus.HashMismatch: mismatch++; break;
+                case FileStatus.Failed: failed++; break;
+                case FileStatus.Verifying: verifying++; break;
+                case FileStatus.Skipped: skipped++; break;
+            }
+        _counts = new(verified, verified + done, mismatch, failed, verifying, skipped);
+        Interlocked.Exchange(ref _countedAt, Environment.TickCount64);
+        return _counts;
+    }
+
+    /// <summary>A completed transfer of a huge folder keeps only what somebody may still look at, not hundreds of megabytes of names.</summary>
+    internal void Trim()
+    {
+        if (Status != TransferStatus.Completed || Files.Count <= 5000) return;
+        _trimmed = Count();
+        Files = Files.Where(f => f.Status != FileStatus.Verified).Take(1000).Prepend(Files[0]).Distinct().ToList();
+        Raise();
+    }
+
+    /// <summary>Everything arrived, apart from files that could not be read and were left out on purpose.</summary>
+    internal bool IsComplete => Files.All(f => f.Status is FileStatus.Verified or FileStatus.Skipped) && Files.Any(f => f.Status == FileStatus.Verified);
+
+    internal void NoteSkipped()
+    {
+        var left = Files.Where(f => f.Status == FileStatus.Skipped).ToList();
+        Note = left.Count == 0 ? null : $"{left.Count:N0} file{(left.Count == 1 ? " was" : "s were")} left out: " +
+            string.Join(", ", left.Take(3).Select(f => Path.GetFileName(f.Path) + (f.Error != null ? $" ({f.Error})" : ""))) + (left.Count > 3 ? ", …" : "") + ". The activity log lists them all.";
+    }
+
     internal string FailureText()
     {
-        var bad = Files.Where(f => f.Status is not (FileStatus.Verified or FileStatus.Done)).ToList();
+        var bad = Files.Where(f => f.Status is not (FileStatus.Verified or FileStatus.Done or FileStatus.Skipped)).ToList();
+        if (bad.Count == 0) { NoteSkipped(); return "Nothing was sent. " + Note; }
         string names = string.Join(", ", bad.Take(3).Select(f => f.Path + (f.Error != null ? $" ({f.Error})" : "")));
-        return $"{bad.Count} file(s) could not be verified: {names}{(bad.Count > 3 ? ", …" : "")}";
+        return $"{bad.Count:N0} file(s) could not be verified: {names}{(bad.Count > 3 ? ", …" : "")}";
     }
     public TimeSpan? Eta
     {
@@ -125,7 +177,8 @@ public sealed class TransferJob
 
     internal void SetManifest(List<FileProgress> files, long total, string title)
     {
-        Files = files; TotalBytes = total; Title = title;
+        Files = files; FileCount = files.Count; TotalBytes = total; Title = title;
+        _trimmed = null;
         Raise();
     }
 
@@ -188,7 +241,7 @@ public sealed class TransferJob
 
     internal void ResetForRetry()
     {
-        StartedUtc = DateTime.UtcNow; EndedUtc = null; Error = null; _speed = 0;
+        StartedUtc = DateTime.UtcNow; EndedUtc = null; Error = null; Note = null; Scanned = 0; _speed = 0;
         TransferStartedUtc = null; _pausedAtUtc = null; _pausedTotal = TimeSpan.Zero;
         lock (_lock) _historyCount = 0;
     }

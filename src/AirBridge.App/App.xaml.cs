@@ -45,6 +45,9 @@ public partial class App : Application
         await AppServices.Controller.RecoverOnStartupAsync(mayAsk: !Program.StartedInTray);
         AppServices.Shell.RefreshAdapters();
 
+        // Ready like any other sharing app: only if Setup allowed AirBridge in the firewall, so nothing is changed and nobody is asked.
+        if (AppServices.Settings.Current.ReadyAtStart) await AppServices.Controller.ActivateQuietlyAsync();
+
         WatchShellInbox();
         // Starting hidden: hand back what only start-up needed.
         PowerSaver.Update();
@@ -74,7 +77,7 @@ public partial class App : Application
             (_drop is { IsOpen: true } ? "Hide drop window" : "Show drop window", () => Drop.Toggle()),
             ("Connect an iPhone or any phone…", () => _ = QrDialog.ShowAsync()),
             null,
-            shell.CanRevert ? ("Stop && Revert to Default", () => shell.StopAndRevertCommand.Execute(null))
+            shell.CanRevert ? (shell.IsLight ? "Turn Transfer Mode off" : "Stop && Revert to Default", () => shell.StopAndRevertCommand.Execute(null))
                             : ("Start Transfer Mode", () => shell.ActivateCommand.Execute(null)),
             null,
             ("Quit", () => MainWindow!.Quit()),

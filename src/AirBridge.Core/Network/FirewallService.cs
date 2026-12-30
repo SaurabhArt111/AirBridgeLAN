@@ -11,6 +11,15 @@ public sealed class FirewallService
     private const int ProfilesAll = 0x7FFFFFFF;   // scoped by remote address instead of by profile, so it works
                                                   // even while Windows still labels a direct cable "Public"
 
+    /// <summary>
+    /// Two lasting rules that Setup adds: this exe may receive from the local network. With them AirBridge needs no administrator prompt.
+    /// They open nothing by themselves; a port is open only while the app listens on it, that is while Transfer Mode is on.
+    /// </summary>
+    public const string PermanentGroup = "AirBridge LAN";
+    private static readonly string[] PermanentNames = { "AirBridge LAN (TCP)", "AirBridge LAN (UDP)" };
+    /// <summary>The networks this PC is directly connected to, whichever they are, and the self-assigned range of a plain cable.</summary>
+    public const string LocalOnly = "LocalSubnet,169.254.0.0/255.255.0.0";
+
     public static string TcpRuleName(int port) => $"AirBridge LAN - TCP {port} (temporary)";
     public static string UdpRuleName(int port) => $"AirBridge LAN - UDP {port} (temporary)";
 
@@ -48,10 +57,98 @@ public sealed class FirewallService
         return snap;
     }
 
-    /// <summary>Allow inbound TCP (transfer) and UDP (discovery), plus the ports for phones if wanted - only from the given subnets, only to this exe.</summary>
-    public List<string> CreateRules(int transferPort, int discoveryPort, int? localSendPort, int? quickSharePort, int? pagePort, IEnumerable<string> remoteSubnets)
+    // ------------------------------------------------------------------------------------ rules of Setup
+
+    private static bool IsMe(dynamic rule) => string.Equals((string?)rule.ApplicationName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Needs administrator rights. Adding also removes rules that block this app: they beat every "allow".</summary>
+    public void SetPermanent(bool on)
     {
-        string remote = string.Join(",", remoteSubnets);
+        dynamic policy = NewPolicy();
+        foreach (var name in PermanentNames)
+            for (int i = 0; i < 4; i++) try { policy.Rules.Item(name); policy.Rules.Remove(name); } catch { break; }
+        if (!on) return;
+        var blocks = new List<string>();
+        foreach (dynamic rule in policy.Rules)
+            try { if ((int)rule.Action == ActionBlock && (int)rule.Direction == DirIn && IsMe(rule)) blocks.Add((string)rule.Name); } catch { }
+        // Rules can only be removed by name, and another program may use the same name: switch ours off instead.
+        SetBlockRules(blocks, enabled: false);
+        foreach (var (name, proto) in new[] { (PermanentNames[0], ProtoTcp), (PermanentNames[1], ProtoUdp) })
+        {
+            dynamic rule = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", true)!)!;
+            rule.Name = name;
+            rule.Description = "AirBridge LAN may receive files and find devices in the networks this PC is directly connected to. Added by its Setup.";
+            rule.Grouping = PermanentGroup;
+            rule.Protocol = proto;
+            rule.RemoteAddresses = LocalOnly;
+            rule.Direction = DirIn;
+            rule.Action = ActionAllow;
+            rule.Profiles = ProfilesAll;
+            rule.EdgeTraversal = false;
+            rule.ApplicationName = Environment.ProcessPath;
+            rule.Enabled = true;
+            policy.Rules.Add(rule);
+        }
+    }
+
+    /// <summary>Reading needs no administrator rights. True = other devices can connect to this app as it is.</summary>
+    public static bool IsPermanentlyAllowed()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            dynamic policy = NewPolicy();
+            if (BlocksEverything(policy)) return false;
+            int allowed = 0;
+            foreach (dynamic rule in policy.Rules)
+                try
+                {
+                    if (!(bool)rule.Enabled || (int)rule.Direction != DirIn || !IsMe(rule)) continue;
+                    if ((int)rule.Action == ActionBlock) return false;
+                    if ((string?)rule.Grouping == PermanentGroup) allowed++;
+                }
+                catch { }
+            return allowed >= 2;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>"Block all incoming connections, including those in the list of allowed apps" is on for the current network.</summary>
+    public static bool BlocksEverything() { try { return BlocksEverything(NewPolicy()); } catch { return false; } }
+
+    private static bool BlocksEverything(dynamic policy)
+    {
+        int current = (int)policy.CurrentProfileTypes;
+        foreach (int type in new[] { 1, 2, 4 })
+            if ((current & type) != 0 && (bool)policy.FirewallEnabled[type] && (bool)policy.BlockAllInboundTraffic[type]) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Switches rules that block this exe off or on again. Windows creates them when somebody closes its "allow access?" question, and they
+    /// win over every rule that allows. Returns how many were changed.
+    /// </summary>
+    public int SetBlockRules(IReadOnlyCollection<string> names, bool enabled)
+    {
+        if (names.Count == 0) return 0;
+        int n = 0;
+        dynamic policy = NewPolicy();
+        foreach (dynamic rule in policy.Rules)
+            try
+            {
+                if ((int)rule.Action != ActionBlock || (int)rule.Direction != DirIn || !IsMe(rule) || (bool)rule.Enabled == enabled || !names.Contains((string)rule.Name)) continue;
+                rule.Enabled = enabled; n++;
+            }
+            catch { }
+        return n;
+    }
+
+    // ------------------------------------------------------------------------------------ rules for one session
+
+    /// <summary>Allow inbound TCP (transfer) and UDP (discovery), plus the ports for phones if wanted - only from the local networks, only to this exe.</summary>
+    public List<string> CreateRules(int transferPort, int discoveryPort, int? localSendPort, int? quickSharePort, int? pagePort)
+    {
+        const string remote = LocalOnly;
         dynamic policy = NewPolicy();
         var created = new List<string>();
 

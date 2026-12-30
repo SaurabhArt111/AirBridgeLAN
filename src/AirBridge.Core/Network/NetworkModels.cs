@@ -69,6 +69,8 @@ public sealed class RecoveryState
     public string? AppliedIp { get; set; }
     public string? AppliedMask { get; set; }
     public List<string> CreatedFirewallRules { get; set; } = new();
+    /// <summary>Rules blocking this exe that were switched off for the session.</summary>
+    public List<string> DisabledBlockRules { get; set; } = new();
 }
 
 public sealed class NetworkActivationOptions

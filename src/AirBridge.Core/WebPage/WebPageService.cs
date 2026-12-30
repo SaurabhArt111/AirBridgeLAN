@@ -30,7 +30,9 @@ public sealed class WebPageService : IAsyncDisposable, IUploadHost
     private readonly SemaphoreSlim _slots = new(32, 32);
     private TcpListener? _tcp;
     private CancellationTokenSource? _cts;
-    private string _token = "", _host = "";
+    private string _token = "";
+    private IPAddress? _only;
+    private int _port;
     private Timer? _expiry;
 
     public event Action? Changed;
@@ -38,13 +40,11 @@ public sealed class WebPageService : IAsyncDisposable, IUploadHost
     SettingsStore IUploadHost.Settings => Settings;
     AuditDatabase IUploadHost.Audit => _audit;
     FileTransferService IUploadHost.Transfer => Transfer;
-    IPAddress IUploadHost.LocalAddress => LocalAddress;
     void IUploadHost.Forget(LocalSendReceive r) { lock (_lock) _incoming.Remove(r); }
 
-    internal IPAddress LocalAddress { get; private set; } = IPAddress.None;
     public bool IsOpen => _cts is { IsCancellationRequested: false };
     /// <summary>What the QR code contains. Empty while the page is closed.</summary>
-    public string Address => IsOpen ? $"http://{_host}/{_token}/" : "";
+    public string Address => IsOpen && (_only ?? LocalNet.ForPhones()) is { } a ? $"http://{a}:{_port}/{_token}/" : "";
 
     public WebPageService(SettingsStore settings, AuditDatabase audit, DeviceIdentity self, FileTransferService transfer)
     {
@@ -54,17 +54,18 @@ public sealed class WebPageService : IAsyncDisposable, IUploadHost
 
     public IReadOnlyList<Peer> Peers { get { lock (_lock) return _visitors.Values.Select(v => v.Peer).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList(); } }
 
-    public void Open(int port, IPAddress local)
+    /// <param name="only">Work on this address only (tests); null = on all networks of this PC.</param>
+    public void Open(int port, IPAddress? only = null)
     {
         if (IsOpen) return;
-        var tcp = new TcpListener(local, port);
+        var tcp = new TcpListener(only ?? IPAddress.Any, port);
         tcp.Start(16);
-        _tcp = tcp; LocalAddress = local; _host = $"{local}:{port}";
+        _tcp = tcp; _only = only; _port = port;
         _token = QuickShare.Frames.Base64Url(RandomNumberGenerator.GetBytes(16));             // new every time: old links stop working
         var cts = _cts = new CancellationTokenSource();
         _expiry = new Timer(_ => Expire(), null, 5000, 5000);
         _ = Task.Run(() => AcceptAsync(tcp, cts.Token));
-        _audit.Log(AuditCategory.Security, "PageOpened", $"The page for phones without an app is open at {_host}.");
+        _audit.Log(AuditCategory.Security, "PageOpened", $"The page for phones without an app is open on port {port}.");
         Changed?.Invoke();
     }
 
@@ -165,7 +166,7 @@ public sealed class WebPageService : IAsyncDisposable, IUploadHost
     private async Task<(int Status, object? Answer, bool Done)> DispatchAsync(HttpConnection http, HttpRequestHead head, IPAddress remote, CancellationToken ct)
     {
         // The Host check stops other web sites from reaching us through a manipulated DNS name.
-        if (!head.Headers.TryGetValue("Host", out var host) || host != _host) throw new HttpProblem(404, "Not found");
+        if (!head.Headers.TryGetValue("Host", out var host) || !host.EndsWith(":" + _port, StringComparison.Ordinal) || !IPAddress.TryParse(host[..host.LastIndexOf(':')], out var here) || !(here.Equals(_only) || LocalNet.IsMine(here))) throw new HttpProblem(404, "Not found");
         var parts = head.Path.Split('/');                                                       // "", token, route
         if (parts.Length != 3 || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(parts[1]), Encoding.UTF8.GetBytes(_token))) throw new HttpProblem(404, "Not found");
         string route = parts[2];
@@ -277,6 +278,7 @@ internal sealed class WebSend
     private readonly WebPageService _svc;
     private readonly IReadOnlyList<string> _paths;
     private readonly string? _text;
+    private readonly IPAddress _peer;
     private readonly CancellationTokenSource _cts = new();
     private readonly PauseGate _gate = new();
     private int _busy, _ended;
@@ -291,7 +293,7 @@ internal sealed class WebSend
 
     public WebSend(WebPageService svc, PeerEndpoint peer, IReadOnlyList<string> paths, string? text)
     {
-        _svc = svc; _paths = paths; _text = text;
+        _svc = svc; _paths = paths; _text = text; _peer = peer.Address;
         Job = new TransferJob { Direction = TransferDirection.Send, Kind = PeerKind.Browser, PeerName = peer.Name, PeerAddress = peer.Address.ToString(), PeerDeviceId = peer.DeviceId };
         Job.CancelHook = () => { End(TransferStatus.Cancelled, null); return Task.CompletedTask; };
         Job.PauseHook = () => { _gate.Pause(); Job.SetStatus(TransferStatus.Paused); return Task.CompletedTask; };
@@ -319,7 +321,7 @@ internal sealed class WebSend
                 var m = await Task.Run(() => Manifest.Build(_paths)).ConfigureAwait(false);
                 Job.SetManifest(m.Files, m.Total, m.Title);
             }
-            Job.LinkText = LinkInfo.FindByLocalAddress(_svc.LocalAddress) is { } nic ? LinkInfo.Describe(nic) : "";
+            Job.LinkText = LocalNet.LinkTowards(_peer);
             Created = DateTime.UtcNow;
             if (_ended == 1) return;
             Job.SetStatus(TransferStatus.WaitingForAccept);

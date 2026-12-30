@@ -23,11 +23,12 @@ internal sealed class QuickShareReceive
     private readonly Dictionary<long, Slot> _files = new();
     private TransferJob? _job;
     private bool _accepted;
+    private readonly TaskCompletionSource<bool> _decided = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? _stopReason;
 
     public QuickShareReceive(QuickShareService svc, TcpClient tcp) { _svc = svc; _channel = new SecureChannel(tcp); _remote = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address; }
 
-    public void Stop(string why) { _stopReason = why; _gate.Resume(); _cts.Cancel(); }
+    public void Stop(string why) { _stopReason = why; _gate.Resume(); _decided.TrySetResult(false); _cts.Cancel(); }
 
     public async Task RunAsync(CancellationToken server)
     {
@@ -43,7 +44,13 @@ internal sealed class QuickShareReceive
                     try { using var t = new CancellationTokenSource(1500); var p = new PayloadReader(_channel); await p.SendAsync(Frames.Cancelled(), t.Token).ConfigureAwait(false); await _channel.SendAsync(Frames.Bye(), t.Token).ConfigureAwait(false); } catch { }
                     j.SetStatus(TransferStatus.Cancelled, _stopReason);
                 }
-                else if (!_accepted) j.SetStatus(TransferStatus.Cancelled, "The sending device gave up.");
+                else if (!_accepted)
+                {
+                    j.SetStatus(TransferStatus.Cancelled, ex is GaveUpException ? "Cancelled on the phone, or it waited too long." : "The phone ended the connection before it was accepted.");
+                    // The exact cause goes to the log: this is what a report about a phone that does not work needs.
+                    _svc.Transfer.Audit.Log(new AuditEntry { Category = AuditCategory.Transfer, Action = "QuickShareEnded", Status = "Warning", PeerName = j.PeerName, PeerIp = j.PeerAddress,
+                        Summary = $"Quick Share with {j.PeerName} ended before accepting: {ex.GetType().Name}: {ex.Message}" });
+                }
                 else j.SetStatus(TransferStatus.Failed, ex is EndOfStreamException ? $"The connection was lost: {j.FilesDone} of {j.FileCount} files arrived." : ex.Message);
                 if (j.FileCount > 0) _svc.Transfer.LogJob(j);
             }
@@ -87,7 +94,8 @@ internal sealed class QuickShareReceive
             while (intro == null)
             {
                 if (await reader.NextAsync(ct).ConfigureAwait(false) is not { } m) return;
-                var v1 = PbMessage.Parse(m.Data).Message(2);
+                PbMessage? v1;
+                try { v1 = PbMessage.Parse(m.Data).Message(2); } catch (InvalidDataException) { continue; }
                 if (v1?.Int(1) == Frames.PairedKeyEncryption) await reader.SendAsync(Frames.PairedResult(), ct).ConfigureAwait(false);
                 else if (v1?.Int(1) == Frames.Introduction) intro = v1.Message(2);
             }
@@ -127,7 +135,7 @@ internal sealed class QuickShareReceive
                 list.Add(p); _files[id] = new Slot { Progress = p, FinalPath = path };
             }
             job.SetManifest(list, total, list.Count == 1 ? list[0].Path : $"{list.Count:N0} files");
-            job.LinkText = LinkInfo.FindByLocalAddress(_svc.LocalAddress) is { } nic ? LinkInfo.Describe(nic) : "";
+            job.LinkText = LocalNet.LinkTowards(_remote);
             job.CancelHook = () => { Stop("Cancelled on this PC."); return Task.CompletedTask; };
             _svc.Transfer.Register(job);
             if (!IncomingFiles.HasRoom(root, total))
@@ -146,8 +154,17 @@ internal sealed class QuickShareReceive
         }) ?? Task.FromResult(new ApprovalResult(false));
         reader.FileData = (id, offset, data, last) => StoreAsync(id, offset, data, last, ct);
         var next = reader.NextAsync(ct);
-        var first = await Task.WhenAny(ask, next, Task.Delay(TimeSpan.FromMinutes(2), ct)).ConfigureAwait(false);
-        if (first == next) { await next.ConfigureAwait(false); throw new IOException("The sending device gave up."); }
+        var tooLong = Task.Delay(TimeSpan.FromMinutes(2), ct);
+        var early = new Queue<(long Id, byte[] Data)>();
+        Task first;
+        while ((first = await Task.WhenAny(ask, next, tooLong).ConfigureAwait(false)) == next)
+        {
+            // Phones send more than the introduction while they wait: certificates, progress, texts. Only "cancel" and goodbye end it.
+            if (await next.ConfigureAwait(false) is not { } m) throw new GaveUpException();
+            if (texts.ContainsKey(m.Id)) early.Enqueue(m);
+            else if (TypeOf(m.Data) == Frames.Cancel) throw new GaveUpException();
+            next = reader.NextAsync(ct);
+        }
         bool yes = first == ask && (await ask.ConfigureAwait(false)).Accepted;
         ct.ThrowIfCancellationRequested();
         _svc.Transfer.Audit.Log(new AuditEntry
@@ -157,6 +174,7 @@ internal sealed class QuickShareReceive
         });
         if (!yes)
         {
+            _decided.TrySetResult(false);
             job.SetStatus(TransferStatus.Declined, "You declined.");
             if (job.FileCount > 0) _svc.Transfer.LogJob(job);
             await RefuseAsync(first == ask ? Frames.Reject : Frames.TimedOut).ConfigureAwait(false);
@@ -167,6 +185,7 @@ internal sealed class QuickShareReceive
         job.ResumeHook = () => { _gate.Resume(); job.SetStatus(TransferStatus.Transferring); return Task.CompletedTask; };
         job.SetStatus(TransferStatus.Transferring);
         await reader.SendAsync(Frames.Answer(Frames.Accept), ct).ConfigureAwait(false);
+        _decided.TrySetResult(true);
 
         // ---- data. File chunks arrive through StoreAsync while we wait for texts.
         int textsLeft = texts.Count;
@@ -176,10 +195,14 @@ internal sealed class QuickShareReceive
             {
                 (long Id, byte[] Data)? m;
                 using var done = CancellationTokenSource.CreateLinkedTokenSource(ct, _allFiles.Token);
-                try { m = await next.WaitAsync(textsLeft > 0 ? ct : done.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }                     // every file is here
-                if (m == null) break;
-                next = reader.NextAsync(ct);
+                if (early.TryDequeue(out var waiting)) m = waiting;
+                else
+                {
+                    try { m = await next.WaitAsync(textsLeft > 0 ? ct : done.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }                 // every file is here
+                    if (m == null) break;
+                    next = reader.NextAsync(ct);
+                }
                 if (texts.ContainsKey(m.Value.Id))
                 {
                     textsLeft--;
@@ -187,7 +210,7 @@ internal sealed class QuickShareReceive
                     _svc.Transfer.Audit.Log(new AuditEntry { Category = AuditCategory.Transfer, Action = "TextReceived", Summary = $"Text from {name} ({text.Length:N0} characters).", PeerName = name, PeerIp = job.PeerAddress });
                     _svc.Transfer.RaiseText(name, text);
                 }
-                else if (PbMessage.Parse(m.Value.Data).Message(2)?.Int(1) == Frames.Cancel) { _stopReason = "Cancelled by the sending device."; _cts.Cancel(); ct.ThrowIfCancellationRequested(); }
+                else if (TypeOf(m.Value.Data) == Frames.Cancel) { _stopReason = "Cancelled by the sending device."; _cts.Cancel(); ct.ThrowIfCancellationRequested(); }
             }
         }
         if (job.FilesDone < job.FileCount || textsLeft > 0) throw new EndOfStreamException();
@@ -198,11 +221,18 @@ internal sealed class QuickShareReceive
         catch (Exception ex) when (ex is IOException or TimeoutException or SocketException or ObjectDisposedException or OperationCanceledException or CryptographicException) { }
     }
 
+    private sealed class GaveUpException : IOException { public GaveUpException() : base("The sending device gave up.") { } }
+
+    /// <summary>Type of a sharing message; 0 for anything that is not one.</summary>
+    private static long TypeOf(byte[] data) { try { return PbMessage.Parse(data).Message(2)?.Int(1) ?? 0; } catch (InvalidDataException) { return 0; } }
+
     private readonly CancellationTokenSource _allFiles = new();
 
     private async Task StoreAsync(long id, long offset, ReadOnlyMemory<byte> data, bool last, CancellationToken ct)
     {
-        if (!_accepted || !_files.TryGetValue(id, out var s)) throw new InvalidDataException("The other device sent something it had not announced.");
+        // Some phones start with small files before the answer. Wait with reading on; nothing is written before the person agreed.
+        if (!await _decided.Task.WaitAsync(ct).ConfigureAwait(false)) return;
+        if (!_files.TryGetValue(id, out var s)) throw new InvalidDataException("The other device sent something it had not announced.");
         var p = s.Progress;
         if (p.Status == FileStatus.Done) { if (data.Length == 0) return; throw new InvalidDataException("Data after the end of a file."); }
         if (offset != s.Written || s.Written + data.Length > p.Size) throw new InvalidDataException($"{p.Path} does not match what was announced.");

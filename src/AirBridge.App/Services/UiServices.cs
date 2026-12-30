@@ -112,6 +112,9 @@ public static class Win32
         try { w.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AirBridge.ico")); } catch { /* icon is cosmetic */ }
     }
 
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    public static bool IsInFront(Window w) => GetForegroundWindow() == Hwnd(w);
+
     public static void BringToFront(Window w)
     {
         var h = Hwnd(w);

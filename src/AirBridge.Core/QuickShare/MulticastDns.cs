@@ -175,7 +175,8 @@ internal sealed class MulticastDns
             string name = Name(p, ref pos); int type = U16(p, pos); pos += 4;
             if (!isAnswer && (Is(name, _type) && type is PTR or ANY || Is(name, _instance) && type is SRV or TXT or ANY || Is(name, _host) && type is A or ANY)) asked = true;
         }
-        if (!isAnswer || from.Equals(_local)) return (asked && !from.Equals(_local), false);
+        bool own = from.Equals(_local) || LocalNet.IsMine(from);
+        if (!isAnswer || own) return (asked && !own, false);
         var until = DateTime.MinValue;
         for (int i = 0; i < records; i++)
         {

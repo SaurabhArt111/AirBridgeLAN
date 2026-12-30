@@ -22,6 +22,8 @@ public sealed partial class PeerViewModel : ObservableObject
     [ObservableProperty] private string _details = "";
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isWaiting;
+    /// <summary>It announces itself, but nothing gets through to it.</summary>
+    [ObservableProperty] private bool _isBlocked;
     [ObservableProperty] private double _progress;
 
     public void ShowJob(TransferJob? j)
@@ -29,7 +31,7 @@ public sealed partial class PeerViewModel : ObservableObject
         IsBusy = j != null;
         IsWaiting = j?.Status is TransferStatus.Preparing or TransferStatus.Connecting or TransferStatus.WaitingForAccept;
         Progress = j is { TotalBytes: > 0 } ? Math.Min(100, j.TransferredBytes * 100.0 / j.TotalBytes) : 0;
-        Status = j == null ? Link : j.Status switch
+        Status = j == null ? IsBlocked ? "Blocked by its firewall" : Link : j.Status switch
         {
             TransferStatus.WaitingForAccept => j.Direction == TransferDirection.Send ? "Waiting for them" : "Waiting for you",
             TransferStatus.Transferring => $"{Progress:0} %, {Fmt.Rate(j.SpeedBytesPerSec)}",
@@ -47,7 +49,8 @@ public sealed partial class PeerViewModel : ObservableObject
         Initials = MakeInitials(p.Name);
         LinkGlyph = p.Kind != PeerKind.AirBridge ? (p.DeviceType == "mobile" ? "\uE8EA" : "\uE977") : p.LinkDescription.StartsWith("Wi-Fi", StringComparison.OrdinalIgnoreCase) ? "\uE701" : "\uE839";
         Details = string.Join("\n", new[] { p.Name, p.Os, p.LinkDescription, Address }.Where(x => x.Length > 0).Distinct());
-        if (!IsBusy) Status = Link;
+        if (!IsBusy) Status = p.Reachable == false ? "Blocked by its firewall" : Link;
+        IsBlocked = p.Reachable == false;
     }
 
     private static string MakeInitials(string name)
@@ -89,6 +92,8 @@ public sealed partial class TransferHubViewModel : ObservableObject
     [ObservableProperty] private bool _hasMorePeers;
     /// <summary>Which end of the cable is slow, and what to do about it.</summary>
     [ObservableProperty] private string _linkAdvice = "";
+    /// <summary>A PC is there but does not let AirBridge in: what to do on it.</summary>
+    [ObservableProperty] private string _blockedAdvice = "";
     /// <summary>The page for phones without an app is being served.</summary>
     [ObservableProperty] private bool _isPageOpen;
 
@@ -114,7 +119,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         };
         Shell.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(ShellViewModel.IsActive)) { PowerSaver.Update(); IsSearching = Shell.IsActive && !HasPeers; SyncPeers(); }
+            if (e.PropertyName is nameof(ShellViewModel.IsActive)) { if (Message.StartsWith("Start Transfer Mode", StringComparison.Ordinal)) Message = ""; PowerSaver.Update(); IsSearching = Shell.IsActive && !HasPeers; SyncPeers(); }
             if (e.PropertyName is nameof(ShellViewModel.SpeedHint)) SyncPeers();
         };
     }
@@ -131,7 +136,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         int mine = ++_searches;
         await Task.Delay(TimeSpan.FromSeconds(20)).ConfigureAwait(true);
         if (mine == _searches && IsSearching)
-            SearchHint = "Still nothing? Phone hotspots, guest and office Wi-Fi often keep devices apart. Use a cable or your own router, or add the device by its address.";
+            SearchHint = "Still nothing? The other PC needs AirBridge 1.4 with Transfer Mode on. Guest and office Wi-Fi often keep devices apart; a cable or your own router always works.";
     }
 
     private void SyncPeers()
@@ -155,6 +160,9 @@ public sealed partial class TransferHubViewModel : ObservableObject
         IsSearching = Shell.IsActive && !HasPeers;
         LinkAdvice = Shell.IsActive && Shell.LinkGlyph != "\uE701" && Peers.Where(p => p.Model.Kind == PeerKind.AirBridge).Select(p => LinkInfo.SlowPeerHint(p.Name, p.Link)).FirstOrDefault(h => h.Length > 0) is { } hint
             ? hint : Shell.IsSlowLink ? Shell.SpeedHint : "";
+        BlockedAdvice = Shell.IsActive && Peers.FirstOrDefault(p => p.IsBlocked) is { } b
+            ? $"{b.Name} is in this network, but its firewall or antivirus does not let AirBridge in, so nothing can be sent to it. On that PC, install AirBridge 1.4 with its Setup and leave \"Allow AirBridge in Windows Firewall\" ticked. If another antivirus is installed there, allow AirBridge in it too."
+            : "";
         ShowJobs();
     }
 
@@ -170,9 +178,12 @@ public sealed partial class TransferHubViewModel : ObservableObject
     public string OpenPage()
     {
         if (_page.IsOpen) return "";
-        try { _page.Open(_settings.Current.PagePort, System.Net.IPAddress.Parse(Shell.LocalIpText)); return ""; }
-        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or FormatException) { return $"The page could not be opened: port {_settings.Current.PagePort} is in use on this PC. Change it in Settings."; }
+        try { _page.Open(_settings.Current.PagePort); return _page.Address.Length > 0 ? "" : "This PC is not connected. Join the Wi-Fi that the phone uses."; }
+        catch (System.Net.Sockets.SocketException) { return $"The page could not be opened: port {_settings.Current.PagePort} is in use on this PC. Change it in Settings."; }
     }
+
+    [RelayCommand]
+    private void ClearMessage() => Message = "";
 
     [RelayCommand]
     private Task ClosePageAsync() => _page.StopAsync();
@@ -212,7 +223,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         if (!Shell.IsActive) { Message = "Start Transfer Mode first."; return false; }
 
         _transfer.Send(PeerEndpoint.From(peer.Model), valid);
-        Message = $"Sending {Fmt.Items(valid.Count)} to {peer.Name} - waiting for them to accept…";
+        Message = "";                    // the transfer itself shows how it is going, and how it ended
         TransferStarted?.Invoke();
         return true;
     }
@@ -224,7 +235,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         PendingPaths.Clear();
         foreach (var p in paths.Where(p => File.Exists(p) || Directory.Exists(p))) PendingPaths.Add(p);
         HasPending = PendingPaths.Count > 0;
-        PendingSummary = HasPending ? $"{Fmt.Items(PendingPaths.Count)} ready - choose a device:" : "";
+        PendingSummary = HasPending ? $"{Fmt.Items(PendingPaths.Count)} ready to send" : "";
         PendingNames = string.Join("\n", PendingPaths.Take(3).Select(p => Path.GetFileName(Path.TrimEndingDirectorySeparator(p)) is { Length: > 0 } n ? n : p))
                        + (PendingPaths.Count > 3 ? $"\n… and {PendingPaths.Count - 3:N0} more" : "");
         if (!HasPending) return;
@@ -239,7 +250,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
     {
         PendingPaths.Clear();
         _pendingText = text; HasPending = true;
-        PendingSummary = "Text ready - choose a device:";
+        PendingSummary = "Text ready to send";
         PendingNames = text.Trim() is { Length: > 120 } t ? t[..120] + "…" : text.Trim();
         if (!Shell.IsActive) Message = "Start Transfer Mode, then choose the receiving device.";
     }

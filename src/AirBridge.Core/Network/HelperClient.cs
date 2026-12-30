@@ -62,6 +62,9 @@ public sealed class HelperClient : INetworkState
     /// <summary>Adds or removes "Send with AirBridge" for all users of this PC (needs admin rights).</summary>
     public async Task<string> ChangeMenuAsync(bool add) => (await RequestAsync(new HelperRequest { Cmd = "menu", Add = add }, default, thenRelease: true).ConfigureAwait(false)).Text ?? "";
 
+    /// <summary>Lets this app receive in local networks from now on without asking for administrator rights each time (or takes that back).</summary>
+    public Task SetAllowedAsync(bool on) => RequestAsync(new HelperRequest { Cmd = "firewall", Add = on }, default, thenRelease: true);
+
     public async Task<LegacyData> ReadLegacyAsync() => (await RequestAsync(new HelperRequest { Cmd = "legacy" }, default).ConfigureAwait(false)).Legacy ?? new LegacyData();
     public Task DeleteLegacyAsync() => RequestAsync(new HelperRequest { Cmd = "legacy-delete" }, default, thenRelease: true);
 

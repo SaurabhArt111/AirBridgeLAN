@@ -72,12 +72,12 @@ public sealed partial class TransferItemViewModel : ObservableObject
 
         StatusText = j.Status switch
         {
-            TransferStatus.Preparing => "Preparing…",
-            TransferStatus.Connecting => "Connecting securely…",
+            TransferStatus.Preparing => j.Scanned > 0 ? $"Reading the folder: {j.Scanned:N0} files so far" : "Reading files…",
+            TransferStatus.Connecting => $"Connecting to {j.PeerName}…",
             TransferStatus.WaitingForAccept => send ? $"Waiting for {j.PeerName} to accept" : "Waiting for you to accept",
             TransferStatus.Transferring => "Transferring",
             TransferStatus.Paused => "Paused",
-            TransferStatus.Completed => j.Elapsed.TotalSeconds >= 1 ? $"Completed in {Fmt.Duration(j.Elapsed)}" : "Completed",
+            TransferStatus.Completed => (j.Elapsed.TotalSeconds >= 1 ? $"Completed in {Fmt.Duration(j.Elapsed)}" : "Completed") + (j.Note != null ? ". " + j.Note : ""),
             TransferStatus.Failed => "Failed" + (j.Error != null ? " - " + j.Error : ""),
             TransferStatus.Cancelled => "Cancelled" + (j.Error != null ? " - " + j.Error : ""),
             TransferStatus.Declined => "Declined" + (j.Error != null ? " - " + j.Error : ""),
@@ -91,17 +91,18 @@ public sealed partial class TransferItemViewModel : ObservableObject
         if (send && j.Status == TransferStatus.WaitingForAccept && j.Kind == PeerKind.Browser) StatusText = $"Ready on the page: tap Download on {j.PeerName}";
 
         // SHA-256 badge
-        int total = j.FileCount, ok = j.FilesVerified, done = j.FilesDone;
+        var n = j.Count();
+        int total = j.FileCount - n.Skipped, ok = n.Verified, done = n.Finished;
         bool phone = j.Kind != PeerKind.AirBridge;
-        bool mismatch = j.Files.Any(f => f.Status == FileStatus.HashMismatch);
+        bool mismatch = n.Mismatch > 0;
         if (total == 0) { HashBadge = HashBadge.None; HashText = ""; }
         else if (mismatch) { HashBadge = HashBadge.Failed; HashText = "SHA-256 mismatch"; }
-        else if (j.Files.Any(f => f.Status == FileStatus.Failed)) { HashBadge = HashBadge.Failed; HashText = "Not every file could be checked"; }
-        else if (ok == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "SHA-256 verified" : $"SHA-256 verified · {ok}/{total} files"; }
-        else if (j.Files.Any(f => f.Status == FileStatus.Verifying)) { HashBadge = HashBadge.Pending; HashText = $"Verifying SHA-256 · {ok}/{total}"; }
-        else if (phone && done == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "Complete" : $"Complete · {done}/{total} files"; }      // no checksum in that protocol: do not claim one
-        else if (phone) { HashBadge = HashBadge.Pending; HashText = $"{done}/{total} files"; }
-        else { HashBadge = HashBadge.Pending; HashText = $"SHA-256 verified {ok}/{total}"; }
+        else if (n.Failed > 0) { HashBadge = HashBadge.Failed; HashText = "Not every file could be checked"; }
+        else if (ok == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "SHA-256 verified" : $"SHA-256 verified · {ok:N0} files"; }
+        else if (n.Verifying > 0) { HashBadge = HashBadge.Pending; HashText = $"Verifying SHA-256 · {ok:N0}/{total:N0}"; }
+        else if (phone && done == total) { HashBadge = HashBadge.Verified; HashText = total == 1 ? "Complete" : $"Complete · {done:N0} files"; }      // no checksum in that protocol: do not claim one
+        else if (phone) { HashBadge = HashBadge.Pending; HashText = $"{done:N0}/{total:N0} files"; }
+        else { HashBadge = HashBadge.Pending; HashText = $"SHA-256 verified {ok:N0}/{total:N0}"; }
 
         History = j.SpeedHistoryMBps;
         CanPause = j.CanPause; CanResume = j.CanResume; CanCancel = j.CanCancel;

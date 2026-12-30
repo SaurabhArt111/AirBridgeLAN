@@ -34,6 +34,11 @@ internal sealed class SendSession
     private int _finalResults;
     private Channel<FileProgress> _again = Channel.CreateUnbounded<FileProgress>();
     private readonly List<IDisposable> _disposables = new();
+    private int _caps;                       // extensions the receiver understands
+    private PeerEndpoint _way = null!;       // the address that answered
+
+    /// <summary>The file on this PC is the problem, not the connection.</summary>
+    private sealed class FileProblem : Exception { public FileProblem(string message) : base(message) { } }
 
     public SendSession(FileTransferService svc, TransferJob job, PeerEndpoint peer, List<string> paths, bool isText = false)
     {
@@ -101,29 +106,25 @@ internal sealed class SendSession
 
         try
         {
-            _job.SetStatus(TransferStatus.Preparing);
-            _manifest ??= await Task.Run(BuildManifest, ct).ConfigureAwait(false);
-
+            // Connect first: whether the other PC can be reached at all should not turn out after minutes of reading a folder.
             _job.SetStatus(TransferStatus.Connecting);
-            var tcp = new TcpClient { NoDelay = true };
-            _disposables.Add(tcp);
-            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            var (ctl, tcp, serverFp) = await OpenControlAsync(ct).ConfigureAwait(false);
+            if (_manifest == null)
             {
-                connectCts.CancelAfter(TimeSpan.FromSeconds(8));
-                try { await tcp.ConnectAsync(_peer.Address, _peer.Port, connectCts.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException($"{_peer.Name} did not answer. Is Transfer Mode active on that PC?"); }
+                _job.SetStatus(TransferStatus.Preparing);
+                var reading = Task.Run(() => BuildManifest(ct), ct);
+                if (_caps >= 1)
+                    while (await Task.WhenAny(reading, Task.Delay(8000, ct)).ConfigureAwait(false) != reading) await ctl.SendAsync(new Msg { T = "wait" }, ct).ConfigureAwait(false);
+                else if (await Task.WhenAny(reading, Task.Delay(20_000, ct)).ConfigureAwait(false) != reading)
+                {
+                    // AirBridge before 1.4 hangs up after 30 seconds without a list: connect again when it is ready.
+                    CloseAll();
+                    _manifest = await reading.ConfigureAwait(false);
+                    _job.SetStatus(TransferStatus.Connecting);
+                    (ctl, tcp, serverFp) = await OpenControlAsync(ct).ConfigureAwait(false);
+                }
+                _manifest ??= await reading.ConfigureAwait(false);
             }
-            tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-
-            var (ssl, serverFp) = await _svc.AuthenticateClientAsync(tcp.GetStream(), _peer.Fingerprint, ct).ConfigureAwait(false);
-            _job.PeerFingerprint = serverFp;
-            var ctl = _ctl = new ControlChannel(ssl);
-
-            string nonce = PairingCode.NewNonce();
-            await ctl.SendAsync(new Msg { T = "hello", V = Proto.Version, DeviceId = _svc.Self.Id, Name = _svc.Self.Name, Os = _svc.Self.Os, Nonce = nonce }, ct).ConfigureAwait(false);
-            var ack = await ctl.ReceiveAsync(TimeSpan.FromSeconds(10), ct, Proto.MaxPreAuthBytes).ConfigureAwait(false);
-            if (ack.T != "hello_ack" || string.IsNullOrEmpty(ack.Nonce)) throw new InvalidDataException("Unexpected reply from the other PC.");
-            _job.PairingCode = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, serverFp, nonce, ack.Nonce));
 
             _job.SetStatus(TransferStatus.WaitingForAccept);
             int chunkSize = _svc.Settings.Current.ChunkSizeMiB * 1024 * 1024;
@@ -131,9 +132,11 @@ internal sealed class SendSession
             _job.LinkText = nic == null ? "" : LinkInfo.Describe(nic);
             int streams = _svc.Settings.Current.AutoTuneStreams && nic != null
                 ? LinkInfo.StreamsFor(nic.Speed) : _svc.Settings.Current.ParallelStreams;
-            await ctl.SendAsync(new Msg { T = "request", Files = _manifest, Total = _job.TotalBytes, ChunkSize = chunkSize, Streams = streams, CanRetry = true, IsText = _isText }, ct).ConfigureAwait(false);
+            bool parts = _caps >= 1 && _manifest.Count > Proto.FilesPerPart;
+            if (parts) foreach (var part in _manifest.Chunk(Proto.FilesPerPart)) await ctl.SendAsync(new Msg { T = "files", Files = part.ToList() }, ct).ConfigureAwait(false);
+            await ctl.SendAsync(new Msg { T = "request", Files = parts ? null : _manifest, Total = _job.TotalBytes, ChunkSize = chunkSize, Streams = streams, CanRetry = true, IsText = _isText }, ct).ConfigureAwait(false);
 
-            var resp = await ctl.ReceiveAsync(TimeSpan.FromMinutes(3), ct).ConfigureAwait(false);   // a human has to click Accept
+            var resp = await ctl.ReceiveAsync(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(_manifest.Count / 500), ct).ConfigureAwait(false);   // a human has to click Accept, and a long list has to be checked
             if (resp.T == "decline")
             {
                 _job.SetStatus(TransferStatus.Declined, resp.Reason ?? "The other PC declined the transfer.");
@@ -147,6 +150,13 @@ internal sealed class SendSession
             chunkSize = Math.Clamp(resp.ChunkSize, 256 * 1024, 32 * 1024 * 1024);
             streams = Math.Clamp(resp.Streams, 1, 16);
             var resume = ApplyResume(resp.Resume, chunkSize);
+            foreach (var k in resp.Skip ?? new())
+                if ((uint)k.Id < (uint)_job.Files.Count && _job.Files[k.Id] is { Status: FileStatus.Pending } f)
+                {
+                    f.Status = FileStatus.Skipped; f.Error = "name not possible on the other PC"; _finalResults++;
+                    _job.AddBytes(f.Size);
+                    _svc.LogFile(_job, f, "Warning");
+                }
 
             // Open the parallel data connections.
             var dataStreams = new List<SslStream>();
@@ -156,7 +166,8 @@ internal sealed class SendSession
             _job.SetStatus(TransferStatus.Transferring);
             await RunPipelineAsync(ctl, dataStreams, resume, chunkSize, ct).ConfigureAwait(false);
 
-            bool allOk = _job.Files.All(f => f.Status == FileStatus.Verified);
+            bool allOk = _job.IsComplete;
+            if (allOk) _job.NoteSkipped();
             _job.SetStatus(allOk ? TransferStatus.Completed : TransferStatus.Failed,
                 allOk ? null : _job.FailureText());
         }
@@ -166,15 +177,42 @@ internal sealed class SendSession
         }
         finally
         {
-            foreach (var d in _disposables) try { d.Dispose(); } catch { }
-            _disposables.Clear();
-            _ctl = null;
+            CloseAll();
             if (_job.Status is TransferStatus.Completed or TransferStatus.Failed or TransferStatus.Cancelled or TransferStatus.Declined)
                 _svc.LogJob(_job);
             else if (_job.Status == TransferStatus.Interrupted)
                 _svc.LogJob(_job);
+            if (_job.Status == TransferStatus.Completed) { _manifest = null; _job.Trim(); }
             Interlocked.Exchange(ref _running, 0);
         }
+    }
+
+    private void CloseAll()
+    {
+        foreach (var d in _disposables) try { d.Dispose(); } catch { }
+        _disposables.Clear();
+        _ctl = null;
+    }
+
+    private async Task<(ControlChannel Ctl, TcpClient Tcp, string Fingerprint)> OpenControlAsync(CancellationToken ct)
+    {
+        var tcp = await Dialer.ConnectAsync(_peer, ct).ConfigureAwait(false);
+        _disposables.Add(tcp);
+        tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+        _way = _peer with { Address = ((System.Net.IPEndPoint)tcp.Client.RemoteEndPoint!).Address };
+        _job.PeerAddress = _way.Address.ToString();
+
+        var (ssl, serverFp) = await _svc.AuthenticateClientAsync(tcp.GetStream(), _peer.Fingerprint, ct).ConfigureAwait(false);
+        _job.PeerFingerprint = serverFp;
+        var ctl = _ctl = new ControlChannel(ssl);
+
+        string nonce = PairingCode.NewNonce();
+        await ctl.SendAsync(new Msg { T = "hello", V = Proto.Version, Caps = Proto.Caps, DeviceId = _svc.Self.Id, Name = _svc.Self.Name, Os = _svc.Self.Os, Nonce = nonce }, ct).ConfigureAwait(false);
+        var ack = await ctl.ReceiveAsync(TimeSpan.FromSeconds(10), ct, Proto.MaxPreAuthBytes).ConfigureAwait(false);
+        if (ack.T != "hello_ack" || string.IsNullOrEmpty(ack.Nonce)) throw new InvalidDataException("Unexpected reply from the other PC.");
+        _caps = ack.Caps;
+        _job.PairingCode = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, serverFp, nonce, ack.Nonce));
+        return (ctl, tcp, serverFp);
     }
 
     private void Classify(Exception ex)
@@ -195,9 +233,9 @@ internal sealed class SendSession
 
     // ------------------------------------------------------------------------------------ manifest
 
-    private List<FileEntry> BuildManifest()
+    private List<FileEntry> BuildManifest(CancellationToken ct)
     {
-        var m = Manifest.Build(_paths);
+        var m = Manifest.Build(_paths, n => { _job.Scanned = n; _job.Raise(); }, ct);
         _job.SetManifest(m.Files, m.Total, m.Title);
         return m.Files.Select(f => new FileEntry { Id = f.Id, Path = f.Path, Size = f.Size, MTimeTicks = f.MTimeTicks }).ToList();
     }
@@ -206,12 +244,13 @@ internal sealed class SendSession
     {
         var map = new Dictionary<int, bool[]>();
         long resumed = 0;
+        var byId = new Dictionary<int, ResumeEntry>();
+        foreach (var e in entries ?? new()) byId[e.Id] = e;
         foreach (var f in _job.Files)
         {
             f.Status = FileStatus.Pending; f.FullyResumed = false; f.Error = null; f.CompletedUtc = null;
             int count = Bits.ChunkCount(f.Size, chunkSize);
-            var r = entries?.FirstOrDefault(e => e.Id == f.Id);
-            if (r == null) continue;
+            if (!byId.TryGetValue(f.Id, out var r)) continue;
             var done = r.Complete ? Enumerable.Repeat(true, count).ToArray() : Bits.Decode(r.Done, count);
             map[f.Id] = done;
             for (int i = 0; i < count; i++) if (done[i]) resumed += Bits.ChunkLength(f.Size, chunkSize, i);
@@ -226,7 +265,7 @@ internal sealed class SendSession
     {
         var tcp = new TcpClient { NoDelay = true, SendBufferSize = 1 << 20 };
         _disposables.Add(tcp);
-        await tcp.ConnectAsync(_peer.Address, _peer.Port, ct).ConfigureAwait(false);
+        await tcp.ConnectAsync(_way.Address, _way.Port, ct).ConfigureAwait(false);
         var (ssl, _) = await _svc.AuthenticateClientAsync(tcp.GetStream(), serverFp, ct).ConfigureAwait(false);   // pinned to the control cert
         var c = new ControlChannel(ssl);
         await c.SendAsync(new Msg { T = "data_hello", SessionId = sessionId, Token = token, FileId = index }, ct).ConfigureAwait(false);
@@ -279,9 +318,11 @@ internal sealed class SendSession
     {
         foreach (var f in _job.Files)
         {
+            if (f.Status == FileStatus.Skipped) continue;
             resume.TryGetValue(f.Id, out var done);
             await SendFileAsync(ctl, writer, f, done, chunkSize, ct).ConfigureAwait(false);
         }
+        if (_finalResults == _job.Files.Count) { _allResolved = true; _again.Writer.TryComplete(); }
         // Stay available until every file has its FINAL result: the receiver may ask for single files again.
         await foreach (var f in _again.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             await SendFileAsync(ctl, writer, f, null, chunkSize, ct).ConfigureAwait(false);
@@ -290,17 +331,18 @@ internal sealed class SendSession
 
     private async Task SendFileAsync(ControlChannel ctl, ChannelWriter<Chunk> writer, FileProgress f, bool[]? done, int chunkSize, CancellationToken ct)
     {
-            ct.ThrowIfCancellationRequested();
-            f.Status = FileStatus.Transferring; f.StartedUtc = DateTime.UtcNow;
-            _job.CurrentFile = f.Path; _job.Raise();
-
-            using var handle = File.OpenHandle(f.FullPath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (RandomAccess.GetLength(handle) != f.Size) throw new IOException($"'{f.Path}' changed while it was being sent.");
-
-            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        ct.ThrowIfCancellationRequested();
+        f.Status = FileStatus.Transferring; f.StartedUtc = DateTime.UtcNow;
+        _job.CurrentFile = f.Path;
+        if (f.Size > 1 << 20) _job.Raise();                        // small files: the regular updates are enough
+        long gone = 0;                                              // counted as transferred already
+        try
+        {
             int count = Bits.ChunkCount(f.Size, chunkSize);
+            if (done != null) for (int i = 0; i < count; i++) if (done[i]) gone += Bits.ChunkLength(f.Size, chunkSize, i);
 
+            using var handle = Open(f);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             for (int idx = 0; idx < count; idx++)
             {
                 await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -308,22 +350,57 @@ internal sealed class SendSession
                 var buf = ArrayPool<byte>.Shared.Rent(len);
                 try
                 {
-                    int got = 0;
-                    while (got < len)
-                    {
-                        int n = await RandomAccess.ReadAsync(handle, buf.AsMemory(got, len - got), (long)idx * chunkSize + got, ct).ConfigureAwait(false);
-                        if (n == 0) throw new IOException($"'{f.Path}' was truncated while it was being sent.");
-                        got += n;
-                    }
+                    await ReadAsync(handle, f, buf, len, (long)idx * chunkSize, ct).ConfigureAwait(false);
                     hasher.AppendData(buf, 0, len);       // single pass: hash in order while chunks go out in parallel
                     if (done != null && done[idx]) { ArrayPool<byte>.Shared.Return(buf); continue; }   // receiver already has it
                     await writer.WriteAsync(new Chunk(f.Id, idx, buf, len), ct).ConfigureAwait(false);   // worker returns the buffer
+                    gone += len;
                 }
                 catch { ArrayPool<byte>.Shared.Return(buf); throw; }
             }
-
             f.Sha256 = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
-            await ctl.SendAsync(new Msg { T = "filehash", FileId = f.Id, Sha256 = f.Sha256 }, ct).ConfigureAwait(false);
+        }
+        catch (FileProblem p)
+        {
+            // One file that another program has locked must not end a transfer of thousands.
+            if (_caps < 1) throw new IOException($"'{f.Path}': {p.Message}");
+            f.Error = p.Message; f.Status = FileStatus.Skipped;
+            _job.AddBytes(f.Size - gone);
+            await ctl.SendAsync(new Msg { T = "skip", FileId = f.Id, Error = p.Message }, ct).ConfigureAwait(false);
+            return;
+        }
+        await ctl.SendAsync(new Msg { T = "filehash", FileId = f.Id, Sha256 = f.Sha256 }, ct).ConfigureAwait(false);
+    }
+
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle Open(FileProgress f)
+    {
+        Microsoft.Win32.SafeHandles.SafeFileHandle? h = null;
+        try
+        {
+            h = File.OpenHandle(f.FullPath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (RandomAccess.GetLength(h) == f.Size) return h;
+            h.Dispose();
+            throw new FileProblem("changed while it was being sent");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            h?.Dispose();
+            throw new FileProblem(ex is FileNotFoundException or DirectoryNotFoundException ? "no longer there" : ex is UnauthorizedAccessException ? "no permission to read it" : (ex.HResult & 0xFFFF) is 32 or 33 ? "in use by another program" : ex.Message);
+        }
+    }
+
+    private static async Task ReadAsync(Microsoft.Win32.SafeHandles.SafeFileHandle handle, FileProgress f, byte[] buf, int len, long at, CancellationToken ct)
+    {
+        try
+        {
+            for (int got = 0; got < len;)
+            {
+                int n = await RandomAccess.ReadAsync(handle, buf.AsMemory(got, len - got), at + got, ct).ConfigureAwait(false);
+                if (n == 0) throw new FileProblem("changed while it was being sent");
+                got += n;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new FileProblem("cannot be read"); }
     }
 
     private async Task WorkerAsync(SslStream data, ChannelReader<Chunk> reader, CancellationToken ct)
@@ -362,9 +439,13 @@ internal sealed class SendSession
                     if ((uint)m.FileId >= (uint)_job.Files.Count) throw new InvalidDataException("Bad file id from receiver.");
                     var f = _job.Files[m.FileId];
                     f.CompletedUtc = DateTime.UtcNow;
-                    f.Status = m.Ok ? FileStatus.Verified : m.Reason == "io" ? FileStatus.Failed : FileStatus.HashMismatch;
-                    f.Error = m.Ok ? null : m.Error;
-                    _svc.LogFile(_job, f, m.Ok ? "OK" : m.Retry ? "Warning" : "Error");
+                    bool skipped = !m.Ok && m.Reason == "skipped" && f.Status == FileStatus.Skipped;      // the answer to our own "skip"
+                    if (!skipped)
+                    {
+                        f.Status = m.Ok ? FileStatus.Verified : m.Reason == "io" ? FileStatus.Failed : FileStatus.HashMismatch;
+                        f.Error = m.Ok ? null : m.Error;
+                    }
+                    _svc.LogFile(_job, f, m.Ok ? "OK" : m.Retry || skipped ? "Warning" : "Error");
                     if (m.Retry && !m.Ok)
                     {
                         f.Status = FileStatus.Pending; f.FullyResumed = false;
@@ -372,7 +453,7 @@ internal sealed class SendSession
                         _again.Writer.TryWrite(f);
                     }
                     else if (++_finalResults == _job.Files.Count) { _allResolved = true; _again.Writer.TryComplete(); }
-                    _job.Raise();
+                    if (_job.FileCount <= 2000) _job.Raise();          // the regular updates are enough for big folders
                     break;
                 }
                 case "pause": _gate.Pause(); _job.SetStatus(TransferStatus.Paused); break;

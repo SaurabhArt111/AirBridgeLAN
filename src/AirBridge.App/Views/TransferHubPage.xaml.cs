@@ -98,6 +98,8 @@ public sealed partial class TransferHubPage : Page
         if (problem.Length > 0) ViewModel.Message = problem;
     }
 
+    private void Steps_Click(object sender, RoutedEventArgs e) { Steps.IsExpanded = true; Steps.StartBringIntoView(); }
+
     private async void Phone_Click(object sender, RoutedEventArgs e) => await QrDialog.ShowAsync();
 
     private void MorePeer_Click(object sender, RoutedEventArgs e)
@@ -109,7 +111,7 @@ public sealed partial class TransferHubPage : Page
     private async void AddAddress_Click(object sender, RoutedEventArgs e)
     {
         string? address = await App.MainWindow!.AskAsync("Add a device by its address",
-            $"Its address is shown in AirBridge's Transfer Hub, or in LocalSend under Settings. This PC is {ViewModel.Shell.LocalIpText}.", "192.168.1.20", "Add");
+            $"Its address is shown in AirBridge's Transfer Hub, or in LocalSend under Settings. This PC is {(ViewModel.Shell.LocalIpText.Length > 0 ? ViewModel.Shell.LocalIpText : "not connected")}.", "192.168.1.20", "Add");
         if (!string.IsNullOrWhiteSpace(address)) await ViewModel.AddByAddressAsync(address);
     }
 

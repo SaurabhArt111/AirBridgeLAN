@@ -27,7 +27,7 @@
         <Border x:Name="RevertBanner" Grid.Row="1" Margin="16,0,16,8" Padding="16,10" CornerRadius="10"
                 BorderThickness="1" BorderBrush="{ThemeResource SystemFillColorAttentionBrush}"
                 Background="{ThemeResource SystemFillColorAttentionBackgroundBrush}"
-                Visibility="{x:Bind svc:Fn.Vis(Shell.CanRevert), Mode=OneWay}">
+                Visibility="{x:Bind svc:Fn.Vis(Shell.ShowBanner), Mode=OneWay}">
             <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

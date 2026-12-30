@@ -6,7 +6,7 @@ namespace AirBridge.Core.QuickShare;
 
 /// <summary>
 /// Android's built-in Quick Share (formerly Nearby Share) over the local network, both directions, no app and no account needed.
-/// Written from the public protocol description. Runs only while Transfer Mode is active, on the chosen adapter.
+/// Written from the public protocol description. Runs only while Transfer Mode is active.
 /// </summary>
 public sealed class QuickShareService : IAsyncDisposable
 {
@@ -16,7 +16,11 @@ public sealed class QuickShareService : IAsyncDisposable
     internal FileTransferService Transfer { get; }
     private readonly DeviceIdentity _self;
     private readonly AuditDatabase _audit;
-    private readonly MulticastDns _dns = new(ServiceType);
+    private readonly Dictionary<IPAddress, MulticastDns> _dns = new();       // one per network
+    private IPAddress? _only;
+    private int _port;
+    private string _instance = "", _txt = "";
+    private Timer? _networks;
     private readonly SemaphoreSlim _slots = new(8, 8);
     private readonly object _lock = new();
     private readonly HashSet<string> _announced = new();
@@ -27,7 +31,6 @@ public sealed class QuickShareService : IAsyncDisposable
     internal string EndpointId { get; private set; } = "";
     internal byte[] EndpointInfo { get; private set; } = Array.Empty<byte>();
     internal string Name => _self.Name;
-    internal IPAddress LocalAddress { get; private set; } = IPAddress.None;
 
     public event Action? PeersChanged;
     public bool IsRunning => _cts is { IsCancellationRequested: false };
@@ -36,35 +39,55 @@ public sealed class QuickShareService : IAsyncDisposable
     {
         Settings = settings; _audit = audit; _self = self; Transfer = transfer;
         transfer.QuickShare = this;
-        _dns.Changed += () => PeersChanged?.Invoke();
     }
 
-    public void Start(int port, IPAddress local)
+    /// <param name="only">Work on this address only (tests); null = on all networks of this PC.</param>
+    public void Start(int port, IPAddress? only = null)
     {
         if (IsRunning) return;
-        LocalAddress = local;
+        _only = only; _port = port;
         const string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
         EndpointId = RandomNumberGenerator.GetString(letters, 4);                    // new every time: no tracking
         EndpointInfo = Frames.EndpointInfo(_self.Name);
-        var tcp = new TcpListener(local, port);
+        var tcp = new TcpListener(only ?? IPAddress.Any, port);
         tcp.Start(8);
-        try
         {
             byte[] name = { 0x23, (byte)EndpointId[0], (byte)EndpointId[1], (byte)EndpointId[2], (byte)EndpointId[3], 0xFC, 0x9F, 0x5E, 0, 0 };
-            _dns.Start(local, Frames.Base64Url(name), port, "n=" + Frames.Base64Url(EndpointInfo));
+            _instance = Frames.Base64Url(name); _txt = "n=" + Frames.Base64Url(EndpointInfo);
         }
-        catch { tcp.Stop(); throw; }
         _tcp = tcp;
         var cts = _cts = new CancellationTokenSource();
         _ = Task.Run(() => AcceptAsync(tcp, cts.Token));
+        JoinNetworks();
+        _networks = new Timer(_ => JoinNetworks(), null, 10_000, 10_000);
     }
+
+    /// <summary>Announces this PC in every network it is in, also in those that appear later.</summary>
+    private void JoinNetworks()
+    {
+        lock (_dns)
+        {
+            if (!IsRunning) return;
+            var now = LocalNet.Use(_only);
+            foreach (var gone in _dns.Keys.Where(k => !now.Contains(k)).ToList()) { _dns[gone].Stop(); _dns.Remove(gone); }
+            foreach (var a in now.Where(a => !_dns.ContainsKey(a)))
+            {
+                var dns = new MulticastDns(ServiceType);
+                dns.Changed += () => PeersChanged?.Invoke();
+                try { dns.Start(a, _instance, _port, _txt); _dns[a] = dns; }
+                catch (SocketException ex) { if (_failed.Add(a)) _audit.Log(AuditCategory.System, "QuickShareDiscovery", $"Android phones cannot be found through {a}: {ex.Message}", "Warning"); }
+            }
+        }
+    }
+    private readonly HashSet<IPAddress> _failed = new();
 
     public async Task StopAsync()
     {
         var cts = _cts;
         if (cts == null) return;
         _cts = null;
-        _dns.Stop();
+        _networks?.Dispose(); _networks = null;
+        lock (_dns) { foreach (var d in _dns.Values) d.Stop(); _dns.Clear(); }
         List<QuickShareReceive> open; lock (_lock) { open = _incoming.ToList(); _announced.Clear(); }
         foreach (var r in open) r.Stop("Transfer Mode stopped.");
         cts.Cancel();
@@ -82,7 +105,8 @@ public sealed class QuickShareService : IAsyncDisposable
         {
             var list = new List<Peer>();
             if (!IsRunning) return list;
-            foreach (var s in _dns.Services)
+            List<MdnsService> found; lock (_dns) found = _dns.Values.SelectMany(d => d.Services).DistinctBy(s => s.Address + ":" + s.Port).ToList();
+            foreach (var s in found)
             {
                 var id = Frames.FromBase64Url(s.Instance);
                 if (id.Length < 8 || id[0] != 0x23 || s.Port is < 1 or > 65535 || !s.Txt.TryGetValue("n", out var n)) continue;
@@ -160,7 +184,13 @@ internal sealed class PayloadReader
                 case Frames.PayloadTransfer:
                     var t = v1.Message(4);
                     var header = t?.Message(2); var chunk = t?.Message(3);
-                    if (t?.Int(1) == 2) throw new IOException("Cancelled by the other device.");          // control message: error or cancelled
+                    if (t?.Int(1) == 2)                                  // control message
+                    {
+                        long what = t.Message(4)?.Int(1) ?? 0;            // 1 = error, 2 = cancelled; 3 is only a receipt
+                        if (what is 1 or 2) throw new IOException(what == 1 ? "The other device reported an error." : "Cancelled by the other device.");
+                        break;
+                    }
+                    if (t?.Int(1) != 1) break;                           // receipts of newer versions
                     if (header == null || chunk == null) break;
                     long id = header.Int(1); bool last = (chunk.Int(1) & 1) != 0;
                     var body = chunk.Data(3) ?? ReadOnlyMemory<byte>.Empty;

@@ -38,10 +38,19 @@
                     <TextBlock Text="Send files between PCs, iPhones and Android phones. By cable or your own network, no internet needed."
                                Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
                 </StackPanel>
-                <ctl:StatusPill Grid.Column="1" VerticalAlignment="Center"
-                                Kind="{x:Bind ViewModel.Shell.StatusKind, Mode=OneWay}"
-                                Text="{x:Bind ViewModel.Shell.StatusText, Mode=OneWay}" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <ctl:StatusPill VerticalAlignment="Center"
+                                    Kind="{x:Bind ViewModel.Shell.StatusKind, Mode=OneWay}"
+                                    Text="{x:Bind ViewModel.Shell.StatusText, Mode=OneWay}" />
+                    <Button Content="Turn off" Command="{x:Bind ViewModel.Shell.StopAndRevertCommand}" ToolTipService.ToolTip="Other devices no longer see this PC"
+                            Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.IsLight), Mode=OneWay}" />
+                </StackPanel>
             </Grid>
+
+            <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.Message), Mode=OneWay}" IsClosable="True" CloseButtonCommand="{x:Bind ViewModel.ClearMessageCommand}" Severity="Informational"
+                     Message="{x:Bind ViewModel.Message, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.Message), Mode=OneWay}" />
+            <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.BlockedAdvice), Mode=OneWay}" IsClosable="False" Severity="Warning" Title="A PC cannot be reached"
+                     Message="{x:Bind ViewModel.BlockedAdvice, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.BlockedAdvice), Mode=OneWay}" />
 
             <!-- Radar + nearby devices -->
             <Border Style="{StaticResource CardStyle}" Padding="24">
@@ -108,16 +117,16 @@
                             </Border>
                         </Grid>
                         <TextBlock Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520"
-                                   Text="Starting temporarily sets the network to Private, gives a direct cable a private IP if no DHCP server exists, and opens firewall rules for this network only. Windows asks for permission once, for these changes. Everything is restored when you stop or close the app." />
+                                   Text="{x:Bind ViewModel.Shell.StartHint, Mode=OneWay}" />
                     </StackPanel>
 
                     <!-- On: the radar above shows the devices; here is how this PC is connected -->
                     <StackPanel Spacing="14" Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.IsActive), Mode=OneWay}">
-                        <TextBlock HorizontalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
-                                   Text="Looking for nearby devices… On the other PC, start Transfer Mode. On Android, open Quick Share. For an iPhone, use the button below."
-                                   Visibility="{x:Bind svc:Fn.Vis(ViewModel.IsSearching), Mode=OneWay}" />
-                        <TextBlock HorizontalAlignment="Center" Style="{StaticResource CaptionSecondaryStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
-                                   Text="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.SearchHint), Mode=OneWay}" />
+                        <StackPanel Spacing="4" HorizontalAlignment="Center" Visibility="{x:Bind svc:Fn.Vis(ViewModel.IsSearching), Mode=OneWay}">
+                            <TextBlock Text="Looking for nearby devices…" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                            <TextBlock HorizontalAlignment="Center" Style="{StaticResource CaptionSecondaryStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
+                                       Text="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.SearchHint), Mode=OneWay}" />
+                        </StackPanel>
 
                         <StackPanel Spacing="6" HorizontalAlignment="Center" Visibility="{x:Bind svc:Fn.Vis(ViewModel.HasMorePeers), Mode=OneWay}">
                             <TextBlock Text="More devices" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Center" />
@@ -128,21 +137,66 @@
                             </ItemsControl>
                         </StackPanel>
 
-                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                            <Button Click="Phone_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xED14;" FontSize="15" />
-                                    <TextBlock Text="Connect an iPhone or any phone" />
-                                </StackPanel>
-                            </Button>
-                            <Button Content="Add by address" Click="AddAddress_Click" />
-                        </StackPanel>
+                        <!-- The three ways to bring a device in -->
+                        <Grid ColumnSpacing="10" MaxWidth="760" HorizontalAlignment="Stretch">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border CornerRadius="8" Padding="16,14" BorderThickness="1"
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <Grid RowSpacing="6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <FontIcon Glyph="&#xE977;" FontSize="22" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Grid.Row="1" Text="Another Windows PC" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="2" Text="Open AirBridge there. It appears above by itself, over a cable or the same Wi-Fi." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                                    <Button Grid.Row="3" Content="Add by address" Click="AddAddress_Click" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="1" CornerRadius="8" Padding="16,14" BorderThickness="1"
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <Grid RowSpacing="6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <FontIcon Glyph="&#xE8EA;" FontSize="22" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Grid.Row="1" Text="Android" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="2" Text="Share, Quick Share, then this PC. To send to the phone, open Quick Share on it." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                                    <Button Grid.Row="3" Content="Show the steps" Click="Steps_Click" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="2" CornerRadius="8" Padding="16,14" BorderThickness="1"
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <Grid RowSpacing="6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <FontIcon Glyph="&#xED14;" FontSize="22" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Grid.Row="1" Text="iPhone or any phone" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="2" Text="Scan a code with the camera and choose photos. No app needed." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                                    <Button Grid.Row="3" Content="Show the code" Click="Phone_Click" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+                                </Grid>
+                            </Border>
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Visibility="{x:Bind svc:Fn.Vis(ViewModel.IsPageOpen), Mode=OneWay}">
+                            <FontIcon Glyph="&#xED14;" FontSize="13" VerticalAlignment="Center" />
                             <TextBlock Text="The page for phones is on." Style="{StaticResource CaptionSecondaryStyle}" VerticalAlignment="Center" />
                             <HyperlinkButton Content="Turn it off" Padding="6,2" Command="{x:Bind ViewModel.ClosePageCommand}" />
                         </StackPanel>
 
-                        <Border CornerRadius="8" Padding="14,12" MaxWidth="640" HorizontalAlignment="Stretch" BorderThickness="1"
+                        <Border CornerRadius="8" Padding="16,12" MaxWidth="760" HorizontalAlignment="Stretch" BorderThickness="1"
                                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
@@ -161,7 +215,7 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
-                        <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.LinkAdvice), Mode=OneWay}" IsClosable="False" Severity="Warning" MaxWidth="640"
+                        <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.LinkAdvice), Mode=OneWay}" IsClosable="False" Severity="Warning" MaxWidth="760"
                                  Title="Slow connection" Message="{x:Bind ViewModel.LinkAdvice, Mode=OneWay}" />
                     </StackPanel>
                 </StackPanel>
@@ -199,11 +253,11 @@
                 </Grid>
             </Border>
 
-            <Expander Header="How do I connect an iPhone, an Android phone or a Mac?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <Expander x:Name="Steps" Header="How do I connect an iPhone, an Android phone or a Mac?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                 <StackPanel Spacing="12">
                     <StackPanel Spacing="2">
                         <TextBlock Text="iPhone and iPad, without an app" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="Choose &quot;Connect an iPhone or any phone&quot; and point the camera at the code. A page of this PC opens: send photos and files from there, or download what you send to it." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                        <TextBlock Text="Choose &quot;Show the code&quot; and point the camera at the code. A page of this PC opens: send photos and files from there, or download what you send to it." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
                     </StackPanel>
                     <StackPanel Spacing="2">
                         <TextBlock Text="Android and Samsung, built in" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -216,7 +270,7 @@
                     <HyperlinkButton Content="Get LocalSend (localsend.org)" NavigateUri="https://localsend.org/" />
                     <StackPanel Spacing="2">
                         <TextBlock Text="Why not AirDrop itself?" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="AirDrop runs over a radio link of its own that only Apple devices have; the Wi-Fi drivers of Windows cannot use it. The two ways above do the same job for an iPhone." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                        <TextBlock Text="AirDrop uses a direct Wi-Fi link of Apple that normal Windows drivers do not offer. It only works on a PC after replacing the driver of the Wi-Fi card, and AirBridge does not touch your drivers. The two ways above do the same job for an iPhone." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
                     </StackPanel>
                     <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Text="Phone and PC have to be in the same Wi-Fi or on the same router. Keep the phone's screen on while files are moving." />
                 </StackPanel>
@@ -246,9 +300,6 @@
                     </StackPanel>
                 </StackPanel>
             </Expander>
-
-            <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.Message), Mode=OneWay}" IsClosable="False" Severity="Informational"
-                     Message="{x:Bind ViewModel.Message, Mode=OneWay}" />
         </StackPanel>
         </Grid>
     </ScrollViewer>

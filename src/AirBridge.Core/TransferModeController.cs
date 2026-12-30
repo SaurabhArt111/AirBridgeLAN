@@ -19,7 +19,16 @@ public sealed class TransferModeController
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Timer? _idleTimer;
 
-    public TransferModeState State => _net.State;
+    /// <summary>
+    /// "Light": Setup has already allowed this app in the firewall, so nothing in Windows is changed and nobody is asked for administrator
+    /// rights. Transfer Mode then only means that AirBridge listens and can be found.
+    /// </summary>
+    public bool IsLight { get; private set; }
+    /// <summary>May this app receive as it is? Replaced in tests.</summary>
+    internal Func<bool> IsAllowed { get; set; } = FirewallService.IsPermanentlyAllowed;
+    private string? _adapterId;
+
+    public TransferModeState State => IsLight ? TransferModeState.Active : _net.State;
     public ActivationResult? Active { get; private set; }
     public string? LastError { get; private set; }
     public DateTime? AutoRevertDeadlineUtc { get; private set; }
@@ -70,6 +79,38 @@ public sealed class TransferModeController
 
     // ------------------------------------------------------------------------------------ activate
 
+    /// <summary>At the start of the app: be ready like any other sharing app, but never greet the person with a UAC prompt.</summary>
+    public async Task<bool> ActivateQuietlyAsync()
+    {
+        if (State != TransferModeState.Default || _net.Current != null || _settings.Current.ForceTransferSubnet || !await Task.Run(IsAllowed).ConfigureAwait(false)) return false;
+        return await ActivateAsync().ConfigureAwait(false);
+    }
+
+    private ActivationResult Describe(string? adapterId)
+    {
+        var adapters = _net.DetectCandidates();
+        var here = LocalNet.Addresses();
+        // The one the person picked, otherwise a cable with an address, otherwise Wi-Fi.
+        var a = adapters.FirstOrDefault(x => x.Id == adapterId && here.Any(h => h.Nic.Id == x.Id)) ?? adapters.FirstOrDefault(x => here.Any(h => h.Nic.Id == x.Id));
+        var ip = here.FirstOrDefault(h => h.Nic.Id == a?.Id);
+        if (a == null || ip == null) return new ActivationResult { AdapterName = "", LinkText = "No connection yet" };
+        return new ActivationResult
+        {
+            AdapterName = a.Name, AdapterId = a.Id, LocalIp = ip.Address.ToString(), SubnetMask = ip.Mask.ToString(), SubnetCidr = IPv4Util.Cidr(ip.Address, ip.Mask),
+            Mac = a.Mac, LinkText = a.LinkText, LinkSpeedBps = a.SpeedBps, Kind = a.Kind,
+        };
+    }
+
+    /// <summary>A cable was plugged in or the Wi-Fi changed while Transfer Mode is on. The services notice that themselves.</summary>
+    public void RefreshConnection()
+    {
+        if (!IsLight || Active == null) return;
+        var now = Describe(_adapterId);
+        if (now.AdapterId == Active.AdapterId && now.LocalIp == Active.LocalIp && now.LinkText == Active.LinkText) return;
+        Active = now;
+        Changed?.Invoke();
+    }
+
     public async Task<bool> ActivateAsync(string? adapterId = null)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
@@ -80,7 +121,10 @@ public sealed class TransferModeController
             var s = _settings.Current;
             try
             {
-                Active = await _net.ActivateAsync(new NetworkActivationOptions
+                _adapterId = adapterId;
+                bool light = !s.ForceTransferSubnet && _net.Current == null && await Task.Run(IsAllowed).ConfigureAwait(false);
+                if (light) { Active = Describe(adapterId); IsLight = true; }
+                else Active = await _net.ActivateAsync(new NetworkActivationOptions
                 {
                     PreferredAdapterId = adapterId, TransferPort = s.TransferPort, DiscoveryPort = s.DiscoveryPort,
                     LocalSendPort = s.PhonesEnabled ? s.PhonesPort : null,
@@ -88,10 +132,11 @@ public sealed class TransferModeController
                 }).ConfigureAwait(false);
 
                 _transfer.StartListening();
-                _discovery.Start(s.DiscoveryPort, s.TransferPort, _cert.Fingerprint, Active.AdapterId);
+                _discovery.Start(s.DiscoveryPort, s.TransferPort, _cert.Fingerprint);
+                LastError = Active.Warnings.FirstOrDefault(w => w.StartsWith("Windows Firewall", StringComparison.Ordinal));
                 if (s.PhonesEnabled)
                 {
-                    try { _phones.Start(s.PhonesPort, System.Net.IPAddress.Parse(Active.LocalIp)); }
+                    try { _phones.Start(s.PhonesPort); }
                     catch (System.Net.Sockets.SocketException ex)
                     {
                         // Usually the LocalSend app itself is open on this PC. PC-to-PC transfers still work.
@@ -102,7 +147,7 @@ public sealed class TransferModeController
 
                 if (s.QuickShareEnabled)
                 {
-                    try { _quickShare.Start(s.QuickSharePort, System.Net.IPAddress.Parse(Active.LocalIp)); }
+                    try { _quickShare.Start(s.QuickSharePort); }
                     catch (System.Net.Sockets.SocketException ex)
                     {
                         LastError ??= $"Quick Share is not available: port {s.QuickSharePort} is in use on this PC. Change it in Settings.";
@@ -111,9 +156,9 @@ public sealed class TransferModeController
                 }
 
                 _transfer.TouchActivity();
-                StartIdleTimer();
+                if (!light) StartIdleTimer();               // nothing was changed, so there is nothing to put back after a while
                 _audit.Log(AuditCategory.System, "TransferModeStarted",
-                    $"Transfer Mode active on '{Active.AdapterName}' ({Active.LocalIp}, {Active.LinkText}).");
+                    $"Transfer Mode active on '{Active.AdapterName}' ({Active.LocalIp}, {Active.LinkText}){(light ? "; no Windows setting was changed" : "")}.");
                 Changed?.Invoke();
                 return true;
             }
@@ -136,7 +181,7 @@ public sealed class TransferModeController
         try
         {
             // Nothing applied and nothing left over: closing the app must not log a misleading "stopped".
-            if (State == TransferModeState.Default && _net.Current == null && Active == null) return true;
+            if (!IsLight && State == TransferModeState.Default && _net.Current == null && Active == null) return true;
             LastError = null;
             bool ok = await StopCoreAsync(reason, swallow: false).ConfigureAwait(false);
             Changed?.Invoke();
@@ -153,9 +198,11 @@ public sealed class TransferModeController
         try { await _discovery.StopAsync().ConfigureAwait(false); } catch { }
         await Task.WhenAll(Quiet(_phones.StopAsync()), Quiet(_quickShare.StopAsync()), Quiet(_page.StopAsync())).ConfigureAwait(false);
         try { await _transfer.StopListeningAsync().ConfigureAwait(false); } catch { }
+        bool wasLight = IsLight;
+        IsLight = false;
         try
         {
-            await _net.RevertAsync(reason).ConfigureAwait(false);
+            if (!wasLight || _net.Current != null) await _net.RevertAsync(reason).ConfigureAwait(false);
             if (Active != null) _audit.Log(AuditCategory.System, "TransferModeStopped", $"Transfer Mode stopped ({reason}).");
             Active = null;
             return true;

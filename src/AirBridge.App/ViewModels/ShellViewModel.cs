@@ -27,6 +27,13 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(ActivateCommand))] private bool _canStart = true;
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StopAndRevertCommand))] private bool _canRevert;
 
+    /// <summary>Active without having changed anything in Windows.</summary>
+    [ObservableProperty] private bool _isLight;
+    /// <summary>The banner with "Stop &amp; Revert": only while there is something to put back.</summary>
+    [ObservableProperty] private bool _showBanner;
+    /// <summary>What starting is going to do on this PC.</summary>
+    [ObservableProperty] private string _startHint = "";
+
     [ObservableProperty] private string _adapterText = "";
     [ObservableProperty] private string _localIpText = "";
     [ObservableProperty] private string _subnetText = "";
@@ -60,6 +67,15 @@ public sealed partial class ShellViewModel : ObservableObject
         _network = new Timer(_ => _ui.Post(OnNetworkChanged), null, Timeout.Infinite, Timeout.Infinite);
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (_, _) => _network.Change(1500, Timeout.Infinite);
         Refresh();
+        _ = CheckPermissionAsync();
+    }
+
+    public async Task CheckPermissionAsync()
+    {
+        bool allowed = await Task.Run(FirewallService.IsPermanentlyAllowed).ConfigureAwait(true) && !_settings.Current.ForceTransferSubnet;
+        StartHint = allowed
+            ? "Setup has already allowed AirBridge in Windows Firewall, for your local networks. Starting changes nothing in Windows and asks for nothing."
+            : "Starting temporarily sets the network to Private, gives a direct cable a private address if there is no router, and opens firewall rules for this network only. Windows asks for permission, and everything is put back when you stop. To skip that question, allow AirBridge permanently in Settings.";
     }
 
     /// <summary>Somebody can see the countdown; otherwise nothing has to tick.</summary>
@@ -102,6 +118,8 @@ public sealed partial class ShellViewModel : ObservableObject
     {
         await _controller.DeactivateAsync("stopped by user").ConfigureAwait(true);
         Refresh();
+        RefreshAdapters();
+        _ = CheckPermissionAsync();
     }
 
     [RelayCommand]
@@ -121,7 +139,8 @@ public sealed partial class ShellViewModel : ObservableObject
 
     private void OnNetworkChanged()
     {
-        if (IsActive || IsBusy) return;
+        if (IsActive) { _controller.RefreshConnection(); return; }
+        if (IsBusy) return;
         bool was = IsOffline;
         RefreshAdapters();
         if (was && !IsOffline && _controller.State == TransferModeState.Default) _controller.DismissError();       // the reason is gone
@@ -134,6 +153,8 @@ public sealed partial class ShellViewModel : ObservableObject
         var st = _controller.State;
         IsActive = st == TransferModeState.Active;
         IsBusy = st is TransferModeState.Applying or TransferModeState.Reverting;
+        IsLight = _controller.IsLight;
+        ShowBanner = !IsLight && st is TransferModeState.Active or TransferModeState.Error;
         CanStart = st is TransferModeState.Default;
         CanRevert = st is TransferModeState.Active or TransferModeState.Error;
 
@@ -151,8 +172,9 @@ public sealed partial class ShellViewModel : ObservableObject
         LocalIpText = a?.LocalIp ?? "";
         SubnetText = a?.SubnetCidr ?? "";
         LinkBadge = a?.LinkText ?? "";
-        LinkDetail = a == null ? "" : $"{a.AdapterName}, {a.LocalIp}";
-        LinkRate = a == null ? "" : LinkInfo.RateText(a.Kind, a.LinkSpeedBps);
+        LinkDetail = a == null || a.LocalIp.Length == 0 ? "" : $"{a.AdapterName}, {a.LocalIp}";
+        if (IsActive) IsOffline = LocalIpText.Length == 0;
+        LinkRate = a == null || a.LocalIp.Length == 0 ? "" : LinkInfo.RateText(a.Kind, a.LinkSpeedBps);
         LinkGlyph = a?.Kind == LinkKind.WiFi ? "\uE701" : "\uE839";
         IsSlowLink = a != null && LinkInfo.IsSlow(a.Kind, a.LinkSpeedBps);
         SpeedHint = a == null ? "" : LinkInfo.SpeedHint(a.Kind, a.LinkSpeedBps);
@@ -182,7 +204,7 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             LockGlyph = "";           // lock: everything is at its defaults
             LockTitle = "Windows network settings are at their defaults";
-            LockDetail = "AirBridge has not changed any adapter, network-profile or firewall setting.";
+            LockDetail = "AirBridge has not changed any adapter or network profile." + (IsLight ? " It receives through the firewall rule that you allowed; Settings can remove it." : "");
             return;
         }
 
@@ -209,6 +231,6 @@ public sealed partial class ShellViewModel : ObservableObject
             var left = d - DateTime.UtcNow;
             AutoRevertText = left > TimeSpan.Zero ? $"Auto-revert in {Fmt.Duration(left)}" : "Reverting…";
         }
-        else AutoRevertText = _controller.State == TransferModeState.Active ? "Auto-revert off" : "";
+        else AutoRevertText = _controller.State == TransferModeState.Active && _controller.IsLight ? "" : _controller.State == TransferModeState.Active ? "Auto-revert off" : "";
     }
 }

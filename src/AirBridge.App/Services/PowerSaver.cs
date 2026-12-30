@@ -36,6 +36,7 @@ public static class PowerSaver
     {
         bool visible = IsVisible, saving = !visible && AppServices.Transfer.ActiveJobCount == 0;
         AppServices.Shell.IsWatched = visible;
+        AppServices.Discovery.Quiet = AppServices.Phones.Quiet = !visible;
         NearbyBeacon.Update(visible && AppServices.Shell.IsActive && AppServices.Settings.Current.QuickShareEnabled);
         if (saving == _saving) return;
         _saving = saving;

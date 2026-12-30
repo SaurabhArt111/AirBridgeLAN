@@ -10,7 +10,6 @@ internal interface IUploadHost
     SettingsStore Settings { get; }
     AuditDatabase Audit { get; }
     FileTransferService Transfer { get; }
-    IPAddress LocalAddress { get; }
     void Forget(LocalSendReceive session);
 }
 
@@ -114,7 +113,7 @@ internal sealed class LocalSendReceive
                 if ((total += f.Size) < 0) throw new HttpProblem(400, "Invalid file list");
             }
             _job.SetManifest(list, total, list.Count == 1 ? list[0].Path : $"{list.Count:N0} files");
-            _job.LinkText = LinkInfo.FindByLocalAddress(_svc.LocalAddress) is { } nic ? LinkInfo.Describe(nic) : "";
+            _job.LinkText = LocalNet.LinkTowards(Remote);
             _svc.Transfer.Register(_job);
         }
         _job.SetStatus(TransferStatus.WaitingForAccept);

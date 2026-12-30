@@ -55,9 +55,39 @@ public static class Notifications
             _ => $"Not received from {j.PeerName}",
         };
         if (!ok && !send && j.Status == TransferStatus.Declined) return;                    // declined here
+        if (ok && j.Note is { } note) { Show(title, j.Title, note, j.Id.ToString("N"), !send ? ("Open folder", "folder") : null, "transfers"); return; }
         string size = Fmt.Bytes(j.TotalBytes), time = j.Elapsed.TotalSeconds >= 1 ? $" in {Fmt.Duration(j.Elapsed)}" : "";
         string detail = ok ? $"{size}{time}" : j.Error ?? "The transfer stopped.";
         Show(title, j.Title, detail, j.Id.ToString("N"), ok && !send ? ("Open folder", "folder") : !ok && send && j.CanResume ? ("Try again", "retry") : null, ok ? "transfers" : "details");
+    }
+
+    private static readonly Dictionary<string, Action<bool>> _questions = new();
+
+    /// <summary>"Somebody wants to send you files", with the code to compare and both answers.</summary>
+    public static void Ask(IncomingTransferRequest r, string job, Action<bool> answer)
+    {
+        string what = $"{(r.Items.Count == 1 ? r.Items[0].Name : $"{r.FileCount:N0} files")}, {Fmt.Bytes(r.TotalBytes)}";
+        string code = r.PairingCode.Length > 0 ? $"Accept only if {r.PeerName} shows the code {r.PairingCode}." : "Accept only if you know who is sending.";
+        if (!_ready || job.Length == 0) { App.Tray?.Notify($"{r.PeerName} wants to send you files", what); return; }
+        _questions[job] = answer;
+        try
+        {
+            AppNotificationManager.Default.Show(new AppNotificationBuilder().SetTag(Tag(job)).AddArgument("do", "show").AddArgument("job", job)
+                .AddText($"{r.PeerName} wants to send you files").AddText(what).AddText(code)
+                .AddButton(new AppNotificationButton("Accept").AddArgument("do", "accept").AddArgument("job", job))
+                .AddButton(new AppNotificationButton("Decline").AddArgument("do", "decline").AddArgument("job", job))
+                .BuildNotification());
+        }
+        catch (Exception) { App.Tray?.Notify($"{r.PeerName} wants to send you files", what); }
+    }
+
+    private static string Tag(string job) => "ask" + job[..Math.Min(12, job.Length)];
+
+    /// <summary>The question is over: take the notification away.</summary>
+    public static void Answered(string job)
+    {
+        if (!_questions.Remove(job) || !_ready) return;
+        try { _ = AppNotificationManager.Default.RemoveByTagAsync(Tag(job)); } catch (Exception) { }
     }
 
     public static void Show(string title, string line1, string line2 = "", string job = "", (string Text, string Action)? button = null, string action = "show")
@@ -83,6 +113,7 @@ public static class Notifications
         var job = AppServices.Transfer.Jobs.FirstOrDefault(j => j.Id.ToString("N") == id);
         switch (what)
         {
+            case "accept" or "decline": if (id != null && _questions.TryGetValue(id, out var answer)) answer(what == "accept"); break;
             case "folder": ShellActions.ShowReceived(job); break;
             case "retry" when job != null: _ = job.ResumeAsync(); App.Flyout.Show(); break;
             case "transfers" or "details": App.MainWindow!.ShowFromTray("transfers"); break;

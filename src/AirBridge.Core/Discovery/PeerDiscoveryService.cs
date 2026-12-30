@@ -9,7 +9,9 @@ namespace AirBridge.Core.Discovery;
 /// <summary>
 /// Serverless peer discovery. Every 2 s each PC announces itself with a tiny JSON datagram to the subnet-directed
 /// broadcast, 255.255.255.255 and the multicast group 239.255.77.77 - on EVERY connected IPv4 interface - and listens on
-/// the same UDP port. No internet, no DNS, no mDNS responder needed. Peers disappear 9 s after their last announce.
+/// the same UDP port. While nobody is found it also asks every address of the small networks around it, because many routers
+/// drop broadcasts between Wi-Fi devices. Each address of a PC is tested with a real connection before it is offered.
+/// No internet, no DNS, no mDNS responder needed. Peers disappear 9 s after their last announce.
 /// </summary>
 public sealed class PeerDiscoveryService : IAsyncDisposable
 {
@@ -31,7 +33,28 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
         public string Link { get; set; } = "";
         public string Mac { get; set; } = "";
         public string Fp { get; set; } = "";
+        /// <summary>Who the sender hears (first 8 characters of their ids). Missing in versions before 1.4.</summary>
+        public List<string>? Sees { get; set; }
     }
+
+    /// <summary>One way to a PC.</summary>
+    private sealed class Route
+    {
+        public required IPAddress Address;
+        public string Link = "";
+        public DateTime Seen, Checked;
+        public bool? Open;
+        public bool Checking;
+        public double Rank => (Open == false ? 0 : 1_000_000) + (Link.StartsWith("Wi-Fi", StringComparison.OrdinalIgnoreCase) ? 0 : 100_000) + Speed(Link) / 1e6;
+        private static double Speed(string link)
+        {
+            var p = link.Split(' ');
+            for (int i = 0; i + 1 < p.Length; i++)
+                if (p[i + 1] is "Gbps" or "Mbps" && double.TryParse(p[i], System.Globalization.CultureInfo.InvariantCulture, out double v)) return Math.Min(v * (p[i + 1] == "Gbps" ? 1000 : 1), 99_000) * 1e6;
+            return 0;
+        }
+    }
+    private readonly Dictionary<string, List<Route>> _routes = new();
 
     private readonly DeviceIdentity _self;
     private readonly AuditDatabase _audit;
@@ -74,13 +97,12 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
                 {
                     DeviceId = p.DeviceId, Name = p.Name, Os = p.Os, Address = p.Address, Port = p.Port,
                     LinkDescription = p.LinkDescription, Mac = p.Mac, Fingerprint = p.Fingerprint,
-                    LastSeenUtc = p.LastSeenUtc, FirstSeenUtc = p.FirstSeenUtc,
+                    LastSeenUtc = p.LastSeenUtc, FirstSeenUtc = p.FirstSeenUtc, OtherAddresses = p.OtherAddresses, Reachable = p.Reachable, HearsUs = p.HearsUs,
                 }).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
     }
 
-    /// <param name="adapterId">Announce only on this adapter (null = all). The firewall is open for this adapter's subnet only, so
-    /// announcing another address (say Wi-Fi while the cable is active) would make the other PC connect to a closed door.</param>
+    /// <param name="adapterId">Announce only on this adapter (null = all).</param>
     public void Start(int discoveryPort, int transferPort, string certificateFingerprint, string? adapterId = null)
     {
         if (IsRunning) return;
@@ -114,7 +136,7 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
             _senders.Clear(); _joined.Clear(); _probed.Clear();
         }
         _listener = null; _cts = null;
-        lock (_lock) _peers.Clear();
+        lock (_lock) { _peers.Clear(); _routes.Clear(); }
         PeersChanged?.Invoke();
         cts.Dispose();
     }
@@ -123,15 +145,25 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
 
     // ------------------------------------------------------------------------------------------ transmit
 
+    private volatile bool _quiet, _searchNow;
+    /// <summary>Nobody is looking at the app: still found and still listening, but it does not go through all neighbours again and again.</summary>
+    public bool Quiet { get => _quiet; set { if (_quiet && !value) _searchNow = true; _quiet = value; } }
+
     private async Task AnnounceLoop(CancellationToken ct)
     {
         using var timer = new PeriodicTimer(AnnounceEvery);
+        int tick = -1;
         do
         {
             try
             {
-                SendToAll("announce");
+                tick++;
+                // Nobody yet? Ask every neighbour directly: after 4 seconds, after 14, then twice a minute.
+                bool alone; lock (_lock) alone = _peers.Count == 0;
+                bool now = _searchNow; _searchNow = false;
+                SendToAll("announce", everybody: alone && (now || tick is 2 or 7 || tick % (_quiet ? 300 : 15) == 14));
                 ExpirePeers();
+                CheckRoutes();
             }
             catch (Exception) when (!ct.IsCancellationRequested) { /* interface flapped - try again next tick */ }
         }
@@ -139,20 +171,16 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
     }
 
     private IEnumerable<(NetworkInterface nic, UnicastIPAddressInformation addr)> LocalAddresses() =>
-        NetworkInterface.GetAllNetworkInterfaces()
-            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
-                        && n.Supports(NetworkInterfaceComponent.IPv4))
-            .SelectMany(n => n.GetIPProperties().UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && a.IPv4Mask != null)
-                .Select(a => (n, a)));
+        LocalNet.Addresses().Select(a => (a.Nic, a.Nic.GetIPProperties().UnicastAddresses.FirstOrDefault(u => u.Address.Equals(a.Address))!)).Where(a => a.Item2 != null);
 
     private readonly object _sendLock = new();
 
-    private void SendToAll(string type)
+    private void SendToAll(string type, bool everybody = false)
     {
-        lock (_sendLock) SendToAllLocked(type);
+        lock (_sendLock) SendToAllLocked(type, everybody);
     }
 
-    private void SendToAllLocked(string type)
+    private void SendToAllLocked(string type, bool everybody)
     {
         var current = LocalAddresses().ToList();
         if (_adapterId != null && current.Any(c => c.nic.Id == _adapterId)) current.RemoveAll(c => c.nic.Id != _adapterId);
@@ -175,7 +203,8 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
 
         // Known peers are also addressed directly: some networks and Wi-Fi drivers lose broadcasts.
         List<IPAddress> direct;
-        lock (_lock) direct = _peers.Values.Select(p => p.Address).Concat(_probed).Distinct().ToList();
+        List<string> sees;
+        lock (_lock) { direct = _routes.Values.SelectMany(r => r).Select(r => r.Address).Concat(_probed).Distinct().ToList(); sees = _peers.Keys.Take(24).Select(Short).ToList(); }
 
         foreach (var (nic, addr) in current)
         {
@@ -195,7 +224,7 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
             var msg = new Announce
             {
                 Magic = Magic, Type = type, Id = _self.Id, Name = _self.Name, Os = _self.Os, Port = _transferPort,
-                Link = LinkInfo.Describe(nic), Mac = LinkInfo.FormatMac(nic.GetPhysicalAddress()), Fp = _fingerprint,
+                Link = LinkInfo.Describe(nic), Mac = LinkInfo.FormatMac(nic.GetPhysicalAddress()), Fp = _fingerprint, Sees = sees,
             };
             byte[] data = JsonSerializer.SerializeToUtf8Bytes(msg);
             foreach (var target in new[]
@@ -206,6 +235,9 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
                 try { sock.SendTo(data, new IPEndPoint(target, _discoveryPort)); }
                 catch (SocketException) { /* network unreachable on this NIC right now */ }
             }
+            if (everybody && LocalNet.Addresses().FirstOrDefault(a => a.Address.Equals(addr.Address)) is { } here)
+                foreach (var neighbour in LocalNet.Neighbours(here))
+                    try { sock.SendTo(data, new IPEndPoint(neighbour, _discoveryPort)); } catch (SocketException) { }
         }
     }
 
@@ -240,7 +272,7 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
         if (a.Type == "bye")
         {
             bool removed;
-            lock (_lock) removed = _peers.Remove(a.Id);
+            lock (_lock) { removed = _routes.TryGetValue(a.Id, out var r) && r.Any(x => x.Address.Equals(source)) && _peers.Remove(a.Id); if (removed) _routes.Remove(a.Id); }
             if (removed) PeersChanged?.Invoke();
             return;
         }
@@ -258,10 +290,22 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
                 isNew = true;
             }
             peer = existing;
+            // Somebody else claims the id of a PC that is here: the first one counts until it has been silent for a while.
+            if (!isNew && !string.Equals(peer.Fingerprint, a.Fp, StringComparison.OrdinalIgnoreCase)) return;
             string name = Trim(a.Name, 64), os = Trim(a.Os, 64), link = Trim(a.Link, 48);
-            changed = isNew || peer.Name != name || peer.Os != os || !peer.Address.Equals(source) || peer.Port != a.Port ||
-                      peer.LinkDescription != link || peer.Fingerprint != a.Fp;
-            peer.Name = name; peer.Os = os; peer.Address = source; peer.Port = a.Port; peer.LinkDescription = link;
+            if (!_routes.TryGetValue(a.Id, out var routes)) _routes[a.Id] = routes = new();
+            var route = routes.FirstOrDefault(r => r.Address.Equals(source));
+            if (route == null)
+            {
+                if (routes.Count >= 6) return;
+                routes.Add(route = new Route { Address = source });
+            }
+            route.Link = link; route.Seen = DateTime.UtcNow;
+            // It lists whom it hears. Give it a few seconds before believing that we are not on the list.
+            bool? hears = a.Sees == null ? null : a.Sees.Contains(Short(_self.Id)) ? true : DateTime.UtcNow - peer.FirstSeenUtc > TimeSpan.FromSeconds(12) ? false : peer.HearsUs;
+            changed = isNew || peer.Name != name || peer.Os != os || peer.Port != a.Port || peer.Fingerprint != a.Fp || peer.HearsUs != hears;
+            peer.Name = name; peer.Os = os; peer.Port = a.Port; peer.HearsUs = hears;
+            changed |= Choose(peer, routes);
             peer.Fingerprint = a.Fp; peer.LastSeenUtc = DateTime.UtcNow;
             peer.Mac ??= Trim(a.Mac, 24);
         }
@@ -286,15 +330,73 @@ public sealed class PeerDiscoveryService : IAsyncDisposable
 
     private void ExpirePeers()
     {
-        bool removed;
+        bool removed, lost = false;
         lock (_lock)
         {
             var cutoff = DateTime.UtcNow - PeerTtl;
+            foreach (var (id, routes) in _routes)
+                if (routes.RemoveAll(r => r.Seen < cutoff) > 0 && routes.Count > 0 && _peers.TryGetValue(id, out var p)) lost |= Choose(p, routes);
             var stale = _peers.Where(kv => kv.Value.LastSeenUtc < cutoff).Select(kv => kv.Key).ToList();
-            foreach (var k in stale) _peers.Remove(k);
-            removed = stale.Count > 0;
+            foreach (var k in stale) { _peers.Remove(k); _routes.Remove(k); }
+            removed = stale.Count > 0 || lost;
         }
         if (removed) PeersChanged?.Invoke();
+    }
+
+    // ------------------------------------------------------------------------------------------ which way works
+
+    private static string Short(string id) => id.Length <= 8 ? id : id[..8];
+
+    /// <summary>Best address first: one that accepts connections, a cable before Wi-Fi, the faster link. Call inside the lock.</summary>
+    private static bool Choose(Peer peer, List<Route> routes)
+    {
+        var order = routes.OrderByDescending(r => r.Rank).ToList();
+        var others = order.Skip(1).Select(r => r.Address).ToList();
+        bool? open = order.Any(r => r.Open == true) ? true : order.All(r => r.Open == false) ? false : null;
+        bool changed = !peer.Address.Equals(order[0].Address) || peer.LinkDescription != order[0].Link || peer.Reachable != open || !peer.OtherAddresses.SequenceEqual(others);
+        peer.Address = order[0].Address; peer.LinkDescription = order[0].Link; peer.Reachable = open; peer.OtherAddresses = others;
+        return changed;
+    }
+
+    /// <summary>
+    /// Seeing a PC does not mean that it can be reached: its firewall may let announcements out but no connection in. Find out before
+    /// somebody waits for a transfer that cannot start.
+    /// </summary>
+    private void CheckRoutes()
+    {
+        var due = new List<(Peer Peer, Route Route, int Port)>();
+        lock (_lock)
+            foreach (var (id, routes) in _routes)
+                if (_peers.TryGetValue(id, out var p))
+                    foreach (var r in routes.Where(r => !r.Checking && DateTime.UtcNow - r.Checked > TimeSpan.FromSeconds(r.Open == true ? 60 : 8)))
+                    { r.Checking = true; due.Add((p, r, p.Port)); }
+        foreach (var (peer, route, port) in due) _ = Task.Run(() => CheckRouteAsync(peer, route, port));
+    }
+
+    private async Task CheckRouteAsync(Peer peer, Route route, int port)
+    {
+        bool open = false;
+        try
+        {
+            using var tcp = new TcpClient(AddressFamily.InterNetwork);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await tcp.ConnectAsync(route.Address, port, limit.Token).ConfigureAwait(false);
+            open = true;
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException) { }
+        bool changed = false, first;
+        lock (_lock)
+        {
+            first = route.Open != open;
+            route.Open = open; route.Checked = DateTime.UtcNow; route.Checking = false;
+            if (_routes.TryGetValue(peer.DeviceId, out var routes) && routes.Contains(route)) changed = Choose(peer, routes);
+        }
+        if (first && !open) _audit.Log(new AuditEntry
+        {
+            Category = AuditCategory.Peer, Action = "PeerNotReachable", Status = "Warning", PeerName = peer.Name, PeerIp = route.Address.ToString(), PeerDeviceId = peer.DeviceId,
+            Summary = $"{peer.Name} announces itself at {route.Address}, but accepts no connection on TCP {port}. Usually its firewall or antivirus.",
+        });
+        if (changed) PeersChanged?.Invoke();
     }
 
     private static string Trim(string? s, int max)

@@ -10,11 +10,11 @@ namespace AirBridge.Core.Network;
 /// </summary>
 public sealed class HelperRequest
 {
-    /// <summary>activate | revert | recover | menu | legacy | legacy-delete | exit</summary>
+    /// <summary>activate | revert | recover | menu | firewall | legacy | legacy-delete | exit</summary>
     public string Cmd { get; set; } = "";
     public NetworkActivationOptions? Options { get; set; }
     public string? Reason { get; set; }
-    /// <summary>menu: add (true) or remove (false) the right-click entry.</summary>
+    /// <summary>menu, firewall: add (true) or remove (false) the right-click entry, or the lasting firewall rules.</summary>
     public bool Add { get; set; }
 }
 

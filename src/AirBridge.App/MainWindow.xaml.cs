@@ -243,7 +243,13 @@ public sealed partial class MainWindow : Window
             var opened = DateTime.MaxValue;
             dialog.Opened += (_, _) => opened = DateTime.UtcNow;
             dialog.PrimaryButtonClick += (_, e) => e.Cancel = opened == DateTime.MaxValue || DateTime.UtcNow - opened < TimeSpan.FromMilliseconds(700);
+            // Somebody working in another program sees the question as a notification as well, and can answer it right there.
+            bool? answer = null;
+            string id = r.Job?.Id.ToString("N") ?? "";
+            dialog.Opened += (_, _) => { if (!Win32.IsInFront(this)) Notifications.Ask(r, id, yes => { answer = yes; dialog.Hide(); }); };
             bool accepted = await ShowDialogAsync(dialog, r.Job) == ContentDialogResult.Primary;
+            Notifications.Answered(id);
+            accepted = answer ?? accepted;
             if (accepted && wasHidden) App.Flyout.Show();        // progress in the small panel
             return new ApprovalResult(accepted, accepted && r.CanRemember && remember.IsChecked == true);
         });
