@@ -17,8 +17,8 @@ internal sealed class SecureChannel : IDisposable
     private const string NextProtocol = "AES_256_CBC-HMAC_SHA256";
     private static readonly byte[] D2DSalt = SHA256.HashData("D2D"u8), MessageSalt = SHA256.HashData("SecureMessage"u8);
 
-    private readonly TcpClient _tcp;
-    private readonly Stream _s;
+    private Stream _s;
+    private IDisposable _owner;                              // what has to be closed with the stream
     private readonly SemaphoreSlim _write = new(1, 1);
     private byte[]? _sendKey, _sendMac, _receiveKey, _receiveMac;
     private int _sent, _received;
@@ -26,8 +26,20 @@ internal sealed class SecureChannel : IDisposable
     /// <summary>Four digits, the same on both devices.</summary>
     public string Pin { get; private set; } = "";
 
-    public SecureChannel(TcpClient tcp) { _tcp = tcp; _s = tcp.GetStream(); tcp.NoDelay = true; }
-    public void Dispose() => _tcp.Dispose();
+    /// <summary>Over Bluetooth messages have to be shorter, or "cancel" would wait behind a long one.</summary>
+    public bool IsSlow { get; private set; }
+
+    public SecureChannel(TcpClient tcp) : this(tcp.GetStream(), tcp) => tcp.NoDelay = true;
+    public SecureChannel(Stream stream, IDisposable owner, bool slow = false) { _s = stream; _owner = owner; IsSlow = slow; }
+
+    public void Dispose()
+    {
+        _owner.Dispose();
+        if (Interlocked.Exchange(ref _next, null) is { } n) n.Owner.Dispose();
+    }
+
+    /// <summary>This connection turned out to belong to another transfer: hand it over instead of closing it.</summary>
+    public (Stream Stream, IDisposable Owner) Release() { var r = (_s, _owner); _owner = Stream.Null; return r; }
 
     // ------------------------------------------------------------------------------------ plain frames
 
@@ -148,18 +160,80 @@ internal sealed class SecureChannel : IDisposable
         // A message that has been started is finished even when the transfer is cancelled now, or "cancelled" could not be sent after it.
         using var late = new CancellationTokenSource();
         await using var _ = ct.Register(() => { try { late.CancelAfter(1500); } catch (ObjectDisposedException) { } });
+        try { await SendLockedAsync(offlineFrame, late.Token).ConfigureAwait(false); }
+        finally { _write.Release(); }
+    }
+
+    private async Task SendLockedAsync(byte[] offlineFrame, CancellationToken ct)
+    {
+        byte[] plain = new PbWriter().Bytes(1, offlineFrame).Int(2, ++_sent).ToArray(), iv = RandomNumberGenerator.GetBytes(16);
+        using var aes = Aes.Create();
+        aes.Key = _sendKey!;
+        byte[] metadata = new PbWriter().Int(1, 13 /* DEVICE_TO_DEVICE_MESSAGE */).Int(2, 1).ToArray();
+        byte[] headerAndBody = new PbWriter()
+            .Message(1, new PbWriter().Int(1, 1 /* HMAC_SHA256 */).Int(2, 2 /* AES_256_CBC */).Bytes(5, iv).Bytes(6, metadata))
+            .Bytes(2, aes.EncryptCbc(plain, iv)).ToArray();
+        await SendRawAsync(new PbWriter().Bytes(1, headerAndBody).Bytes(2, HMACSHA256.HashData(_sendMac!, headerAndBody)).ToArray(), ct).ConfigureAwait(false);
+    }
+
+    // ------------------------------------------------------------------------------------ change to a faster connection
+    //
+    // Both sides keep their keys and message numbers, so nothing may be sent on the new connection before the old one is empty: each says
+    // "that was my last message here", answers the other's with "you can close it", and only then goes on over there.
+
+    private sealed record Connection(Stream Stream, IDisposable Owner);
+    private Connection? _next;
+    private readonly SemaphoreSlim _switch = new(1, 1);
+    private bool _saidLast, _heardLast;
+
+    public event Action? Switched;
+
+    /// <summary>Everything that is sent from now on waits for the new connection. The rest happens in <see cref="OnSwitchMessageAsync"/>.</summary>
+    public async Task SwitchToAsync(Stream stream, IDisposable owner, CancellationToken ct)
+    {
+        await _write.WaitAsync(ct).ConfigureAwait(false);
+        await _switch.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            byte[] plain = new PbWriter().Bytes(1, offlineFrame).Int(2, ++_sent).ToArray(), iv = RandomNumberGenerator.GetBytes(16);
-            using var aes = Aes.Create();
-            aes.Key = _sendKey!;
-            byte[] metadata = new PbWriter().Int(1, 13 /* DEVICE_TO_DEVICE_MESSAGE */).Int(2, 1).ToArray();
-            byte[] headerAndBody = new PbWriter()
-                .Message(1, new PbWriter().Int(1, 1 /* HMAC_SHA256 */).Int(2, 2 /* AES_256_CBC */).Bytes(5, iv).Bytes(6, metadata))
-                .Bytes(2, aes.EncryptCbc(plain, iv)).ToArray();
-            await SendRawAsync(new PbWriter().Bytes(1, headerAndBody).Bytes(2, HMACSHA256.HashData(_sendMac!, headerAndBody)).ToArray(), late.Token).ConfigureAwait(false);
+            _next = new(stream, owner);
+            await SendLockedAsync(Upgrade.Plain(Upgrade.LastWrite), ct).ConfigureAwait(false);
+            _saidLast = true;
+            if (_heardLast) await SendLockedAsync(Upgrade.Plain(Upgrade.SafeToClose), ct).ConfigureAwait(false);
         }
-        finally { _write.Release(); }
+        finally { _switch.Release(); }
+    }
+
+    /// <summary>Called by whoever reads, for the two messages about the change.</summary>
+    public async Task OnSwitchMessageAsync(int kind, CancellationToken ct)
+    {
+        await _switch.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (kind == Upgrade.LastWrite)
+            {
+                if (_heardLast) throw new InvalidDataException("Unexpected change of the connection.");
+                _heardLast = true;
+                if (_saidLast) await SendLockedAsync(Upgrade.Plain(Upgrade.SafeToClose), ct).ConfigureAwait(false);
+                return;
+            }
+            if (!_saidLast || !_heardLast || _next is not { } next) throw new InvalidDataException("Unexpected change of the connection.");
+            var (old, owner) = (_s, _owner);
+            await SendRawAsync(Frames.Bye(), ct).ConfigureAwait(false);                       // not encrypted: it may be lost, and must not count
+            (_s, _owner) = (next.Stream, next.Owner);
+            _next = null; _saidLast = _heardLast = IsSlow = false;
+            _ = DrainAsync(old, owner);
+            _write.Release();
+        }
+        finally { _switch.Release(); }
+        Switched?.Invoke();
+    }
+
+    /// <summary>A Bluetooth connection that is closed at once throws away what the other side has not read yet.</summary>
+    private static async Task DrainAsync(Stream old, IDisposable owner)
+    {
+        try { using var t = new CancellationTokenSource(3000); var rest = new byte[256]; while (await old.ReadAsync(rest, t.Token).ConfigureAwait(false) > 0) { } }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException or SocketException) { }
+        finally { owner.Dispose(); }
     }
 
     public async Task<PbMessage> ReceiveAsync(CancellationToken ct)

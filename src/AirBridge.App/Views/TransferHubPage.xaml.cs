@@ -9,6 +9,7 @@ namespace AirBridge.App.Views;
 public sealed partial class TransferHubPage : Page
 {
     public TransferHubViewModel ViewModel => AppServices.Hub;
+    public ActiveTransfersViewModel Transfers => AppServices.Transfers;
 
     public TransferHubPage()
     {
@@ -97,6 +98,8 @@ public sealed partial class TransferHubPage : Page
         string problem = await ClipboardService.PasteAsync();
         if (problem.Length > 0) ViewModel.Message = problem;
     }
+
+    private void AllTransfers_Click(object sender, RoutedEventArgs e) => App.MainWindow!.NavigateTo("transfers");
 
     private void Steps_Click(object sender, RoutedEventArgs e) { Steps.IsExpanded = true; Steps.StartBringIntoView(); }
 

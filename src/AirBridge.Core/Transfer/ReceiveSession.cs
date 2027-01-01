@@ -143,10 +143,18 @@ internal sealed class ReceiveSession
             if (_hello.V != Proto.Version || string.IsNullOrEmpty(_hello.Nonce) || _hello.Nonce.Length > 64)
                 throw new InvalidDataException("Unsupported protocol version.");
 
-            string nonceR = PairingCode.NewNonce();
-            await _ctl.SendAsync(new Msg { T = "hello_ack", V = Proto.Version, Caps = Proto.Caps, DeviceId = _svc.Self.Id, Name = _svc.Self.Name, Os = _svc.Self.Os, Nonce = nonceR }, ct).ConfigureAwait(false);
-            string code = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, _peerFp, _hello.Nonce!, nonceR));
-            _job.PairingCode = code;
+            string nonceS = _hello.Nonce, nonceR = PairingCode.NewNonce(), second = PairingCode.NewNonce();
+            bool twoStep = _hello.Caps >= 2;
+            await _ctl.SendAsync(new Msg { T = "hello_ack", V = Proto.Version, Caps = Proto.Caps, DeviceId = _svc.Self.Id, Name = _svc.Self.Name, Os = _svc.Self.Os, Nonce = nonceR, Commit = twoStep ? PairingCode.Commit(second) : null }, ct).ConfigureAwait(false);
+            if (twoStep)
+            {
+                var reveal = await _ctl.ReceiveAsync(TimeSpan.FromSeconds(15), ct, Proto.MaxPreAuthBytes).ConfigureAwait(false);
+                if (reveal.T != "reveal" || reveal.Nonce is not { Length: > 0 and <= 64 }) throw new InvalidDataException("Unexpected message during the check.");
+                await _ctl.SendAsync(new Msg { T = "reveal", Nonce = second }, ct).ConfigureAwait(false);
+                nonceS += reveal.Nonce; nonceR += second;
+            }
+            string code = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, _peerFp, nonceS, nonceR));
+            _job.PairingCode = code; _job.HasOldCode = !twoStep;
 
             var list = new List<FileEntry>();
             Msg req;
@@ -205,7 +213,7 @@ internal sealed class ReceiveSession
             // ---- pairing prompt ------------------------------------------------------------------------------
             bool trusted = _svc.IsTrusted(_peerFp);
             ApprovalResult decision;
-            if (trusted) decision = new ApprovalResult(true);
+            if (trusted) { decision = new ApprovalResult(true); _job.AcceptedAlways = true; }
             else
             {
                 var handler = _svc.ApprovalHandler;

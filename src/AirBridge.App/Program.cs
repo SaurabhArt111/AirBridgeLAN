@@ -19,8 +19,9 @@ public static class Program
 {
     public const string TrayArg = "--tray";
     private const string ShowRequest = "show.request";
+    public const string InstanceName = @"Global\AirBridgeLAN.SingleInstance";
 
-    /// <summary>Paths picked in Explorer arrive here as "*.txt" files (UTF-8, one path per line).</summary>
+    /// <summary>Paths picked in Explorer or in the Share window arrive here as "*.txt" files (UTF-8, one path per line), shared text as "*.say".</summary>
     public static string ShellInbox => Path.Combine(AppPaths.UserDir, "inbox");
 
     /// <summary>True when this run started hidden: the window's X then hides it again instead of quitting.</summary>
@@ -61,6 +62,8 @@ public static class Program
             catch (Exception) { return 1; }                 // Settings shows the state and offers it again
         }
 
+        if (ShareTarget.TryHandle()) return 0;
+
         StartedInTray = args.Contains(TrayArg);
 
         // Paths on the command line are queued on disk; the running (or this new) instance picks them up.
@@ -76,7 +79,7 @@ public static class Program
         // One instance only: two instances would fight over the same adapter and recovery file.
         Mutex single;
         bool isFirst;
-        try { single = new Mutex(true, @"Global\AirBridgeLAN.SingleInstance", out isFirst); }
+        try { single = new Mutex(true, InstanceName, out isFirst); }
         catch (UnauthorizedAccessException) { return 0; }           // running for another Windows user, or a 1.x version still open
         using (single)
         {

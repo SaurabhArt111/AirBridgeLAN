@@ -158,7 +158,7 @@ public sealed class TransferModeController
                 _transfer.TouchActivity();
                 if (!light) StartIdleTimer();               // nothing was changed, so there is nothing to put back after a while
                 _audit.Log(AuditCategory.System, "TransferModeStarted",
-                    $"Transfer Mode active on '{Active.AdapterName}' ({Active.LocalIp}, {Active.LinkText}){(light ? "; no Windows setting was changed" : "")}.");
+                    (Active.LocalIp.Length > 0 ? $"Transfer Mode active on '{Active.AdapterName}' ({Active.LocalIp}, {Active.LinkText})" : "Transfer Mode active; this PC is not connected to a network yet") + $"{(light ? "; no Windows setting was changed" : "")}.");
                 Changed?.Invoke();
                 return true;
             }

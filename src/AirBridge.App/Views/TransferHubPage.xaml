@@ -12,6 +12,43 @@
             <Button Content="{x:Bind Name, Mode=OneWay}" Margin="0,0,8,0" Click="MorePeer_Click" Tag="{x:Bind}" ToolTipService.ToolTip="{x:Bind Details, Mode=OneWay}" />
         </DataTemplate>
 
+        <DataTemplate x:Key="RunningTemplate" x:DataType="vm:TransferItemViewModel">
+            <Grid ColumnSpacing="14" Margin="0,8,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="{x:Bind DirectionGlyph, Mode=OneWay}" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind PeerText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="{x:Bind SpeedText, Mode=OneWay}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                            <TextBlock Text="{x:Bind EtaText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" HorizontalAlignment="Right" />
+                        </StackPanel>
+                    </Grid>
+                    <ProgressBar Value="{x:Bind Progress, Mode=OneWay}" Maximum="100" IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}" ShowPaused="{x:Bind IsPaused, Mode=OneWay}" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind StatusText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind ProgressText, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" />
+                    </Grid>
+                </StackPanel>
+                <Button Grid.Column="2" Content="Cancel" Command="{x:Bind CancelCommand}" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+
         <DataTemplate x:Key="PendingPeerTemplate" x:DataType="vm:PeerViewModel">
             <Button Content="{x:Bind Name, Mode=OneWay}" Margin="0,0,8,8" Click="PendingPeer_Click" Tag="{x:Bind}" />
         </DataTemplate>
@@ -51,6 +88,20 @@
                      Message="{x:Bind ViewModel.Message, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.Message), Mode=OneWay}" />
             <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.BlockedAdvice), Mode=OneWay}" IsClosable="False" Severity="Warning" Title="A PC cannot be reached"
                      Message="{x:Bind ViewModel.BlockedAdvice, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.BlockedAdvice), Mode=OneWay}" />
+
+            <InfoBar IsOpen="{x:Bind svc:Fn.HasText(ViewModel.ShareHint), Mode=OneWay}" IsClosable="False" Severity="Informational"
+                     Message="{x:Bind ViewModel.ShareHint, Mode=OneWay}" Visibility="{x:Bind svc:Fn.VisText(ViewModel.ShareHint), Mode=OneWay}" />
+
+            <!-- What is moving right now, from whatever device and in whatever way -->
+            <Border Style="{StaticResource CardStyle}" Padding="20,12" Visibility="{x:Bind svc:Fn.Vis(Transfers.HasRunning), Mode=OneWay}">
+                <StackPanel>
+                    <Grid>
+                        <TextBlock Text="In progress" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                        <HyperlinkButton Content="See all" Padding="6,2" HorizontalAlignment="Right" Click="AllTransfers_Click" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{x:Bind Transfers.Running}" ItemTemplate="{StaticResource RunningTemplate}" />
+                </StackPanel>
+            </Border>
 
             <!-- Radar + nearby devices -->
             <Border Style="{StaticResource CardStyle}" Padding="24">
@@ -170,7 +221,7 @@
                                     </Grid.RowDefinitions>
                                     <FontIcon Glyph="&#xE8EA;" FontSize="22" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                     <TextBlock Grid.Row="1" Text="Android" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Grid.Row="2" Text="Share, Quick Share, then this PC. To send to the phone, open Quick Share on it." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="2" Text="Share, Quick Share, then this PC. Works with Bluetooth on, also without a common Wi-Fi." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
                                     <Button Grid.Row="3" Content="Show the steps" Click="Steps_Click" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
                                 </Grid>
                             </Border>
@@ -261,7 +312,7 @@
                     </StackPanel>
                     <StackPanel Spacing="2">
                         <TextBlock Text="Android and Samsung, built in" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="To send: Share, Quick Share, then choose this PC. To receive: open Quick Share on the phone (in the quick settings) and let everyone nearby share with you; it then appears above. The four digits on both screens must match." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
+                        <TextBlock Text="The phone does not have to be in the same Wi-Fi if Bluetooth is on here and there. To send: Share, Quick Share, then choose this PC. To receive: open Quick Share on the phone (in the quick settings) and let everyone nearby share with you; it then appears above. The four digits on both screens must match." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
                     </StackPanel>
                     <StackPanel Spacing="2">
                         <TextBlock Text="Any phone, Mac or Linux PC with the free LocalSend app" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -272,7 +323,7 @@
                         <TextBlock Text="Why not AirDrop itself?" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock Text="AirDrop uses a direct Wi-Fi link of Apple that normal Windows drivers do not offer. It only works on a PC after replacing the driver of the Wi-Fi card, and AirBridge does not touch your drivers. The two ways above do the same job for an iPhone." Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Text="Phone and PC have to be in the same Wi-Fi or on the same router. Keep the phone's screen on while files are moving." />
+                    <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Text="LocalSend and the page without an app need the phone in the same Wi-Fi as this PC. No common Wi-Fi? &quot;Show the code&quot; can also open a direct link between the two. Keep the phone's screen on while files are moving." />
                 </StackPanel>
             </Expander>
 

@@ -51,7 +51,7 @@ internal static class Dialer
     /// <summary>What a person can do about it, instead of "timeout".</summary>
     internal static string Explain(string name, bool refused, bool present) =>
         refused ? $"{name} is there, but AirBridge is not receiving on it. Start Transfer Mode on that PC."
-        : present ? $"{name} is in the network, but its firewall or antivirus blocks AirBridge. On that PC, install AirBridge 1.4 with its Setup, or stop and start Transfer Mode. If another antivirus is installed, allow AirBridge there."
+        : present ? $"{name} is in the network, but its firewall or antivirus blocks AirBridge. On that PC, install AirBridge 1.5 with its Setup, or stop and start Transfer Mode. If another antivirus is installed, allow AirBridge there."
         : $"{name} cannot be reached. It may be asleep, or this Wi-Fi keeps devices apart (guest and office networks do). A cable between the PCs always works.";
 }
 

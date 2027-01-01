@@ -17,7 +17,11 @@ internal sealed class QuickShareReceive
 
     private readonly QuickShareService _svc;
     private readonly SecureChannel _channel;
-    private readonly IPAddress _remote;
+    private readonly IPAddress? _remote;                     // null: over Bluetooth
+    private string _endpointId = "";
+    private List<long> _mediums = new();
+    private IPAddress? _phoneAddress;                         // in the phone's own network, if it says so
+    private DirectLink? _link;
     private readonly CancellationTokenSource _cts = new();
     private readonly PauseGate _gate = new();
     private readonly Dictionary<long, Slot> _files = new();
@@ -26,7 +30,7 @@ internal sealed class QuickShareReceive
     private readonly TaskCompletionSource<bool> _decided = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? _stopReason;
 
-    public QuickShareReceive(QuickShareService svc, TcpClient tcp) { _svc = svc; _channel = new SecureChannel(tcp); _remote = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address; }
+    public QuickShareReceive(QuickShareService svc, SecureChannel channel, IPAddress? remote) { _svc = svc; _channel = channel; _remote = remote; }
 
     public void Stop(string why) { _stopReason = why; _gate.Resume(); _decided.TrySetResult(false); _cts.Cancel(); }
 
@@ -65,21 +69,29 @@ internal sealed class QuickShareReceive
                 try { File.Delete(s.Part); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
             _channel.Dispose();
+            _link?.Dispose();
         }
     }
 
     private async Task RunCoreAsync(CancellationToken ct)
     {
         // ---- handshake: a stranger gets 15 seconds
-        string name = _remote.ToString(), type = "";
+        string name = _remote?.ToString() ?? "A phone", type = "";
         var reader = new PayloadReader(_channel);
         using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             limit.CancelAfter(TimeSpan.FromSeconds(15));
             var t = limit.Token;
-            var request = PbMessage.Parse(await _channel.ReceiveHandshakeAsync(t).ConfigureAwait(false)).Message(2);
+            var hello = PbMessage.Parse(await _channel.ReceiveHandshakeAsync(t).ConfigureAwait(false));
+            if (Upgrade.Of(hello) is { } u) { await JoinOtherAsync(u, t).ConfigureAwait(false); return; }
+            var request = hello.Message(2);
             if (request?.Int(1) != Frames.ConnectionRequest) return;
-            if (request.Message(2) is { } r) { var (n, k) = Frames.ReadEndpointInfo(r.Bytes(6)); name = n ?? name; type = k; }
+            if (request.Message(2) is { } r)
+            {
+                var (n, k) = Frames.ReadEndpointInfo(r.Bytes(6)); name = n ?? name; type = k;
+                _endpointId = r.Text(1); _mediums = r.Ints(5);
+                if (r.Message(7)?.Bytes(3) is { Length: 4 } own) _phoneAddress = new IPAddress(own);
+            }
             await _channel.HandshakeAsServerAsync(await _channel.ReceiveHandshakeAsync(t).ConfigureAwait(false), t).ConfigureAwait(false);
             var response = PbMessage.Parse(await _channel.ReceiveHandshakeAsync(t).ConfigureAwait(false)).Message(2);
             if (response?.Int(1) != Frames.ConnectionResponse || response.Message(3) is not { } answer || answer.Int(3) != 1 && answer.Int(1) != 0) return;
@@ -104,6 +116,59 @@ internal sealed class QuickShareReceive
         finally { aliveStop.Cancel(); }
     }
 
+    /// <summary>This is the second, faster connection of a transfer that runs over Bluetooth.</summary>
+    private async Task JoinOtherAsync(PbMessage introduction, CancellationToken ct)
+    {
+        if (introduction.Int(1) != Upgrade.Introduction || introduction.Message(3) is not { } who || _remote == null) return;
+        if (new[] { who.Text(1), who.Text(3) }.FirstOrDefault(_svc.IsExpected) is not { } id) return;
+        await _channel.SendRawAsync(Upgrade.Acknowledge(), ct).ConfigureAwait(false);
+        var connection = _channel.Release();
+        if (!_svc.Arrived(id, connection, _remote)) connection.Owner.Dispose();
+    }
+
+    /// <summary>
+    /// Bluetooth is only good for finding each other. Offer the phone the network both are in, or a Wi-Fi of our own; files already arrive over
+    /// Bluetooth meanwhile, and stay there if nothing faster works.
+    /// </summary>
+    private async Task SpeedUpAsync(PayloadReader reader, CancellationToken ct)
+    {
+        var job = _job!;
+        try
+        {
+            bool sameNetwork = _phoneAddress != null && LocalNet.Addresses().Any(a => a.Contains(_phoneAddress));
+            var ways = new List<int>();
+            if (sameNetwork && _mediums.Contains(Upgrade.Lan)) ways.Add(Upgrade.Lan);
+            if (_mediums.Contains(Upgrade.Hotspot)) ways.Add(Upgrade.Hotspot);
+            foreach (int way in ways)
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromSeconds(way == Upgrade.Lan ? 8 : 40));
+                reader.Offered = u => { if (u.Int(1) == Upgrade.Failure) try { limit.Cancel(); } catch (ObjectDisposedException) { } };
+                try
+                {
+                    var arrival = _svc.ExpectAsync(_endpointId, limit.Token);
+                    if (way == Upgrade.Lan) await _channel.SendAsync(Upgrade.Offer(LocalNet.Addresses().First(a => a.Contains(_phoneAddress!)).Address, _svc.Port), ct).ConfigureAwait(false);
+                    else
+                    {
+                        _link ??= await _svc.Radio!.OpenLinkAsync(limit.Token).ConfigureAwait(false);
+                        await _channel.SendAsync(Upgrade.Offer(_link, _svc.Port), ct).ConfigureAwait(false);
+                    }
+                    var (stream, owner, from) = await arrival.ConfigureAwait(false);
+                    _channel.Switched += () => { job.LinkText = way == Upgrade.Lan ? LocalNet.LinkTowards(from) : "Direct Wi-Fi"; job.Raise(); };
+                    await _channel.SwitchToAsync(stream, owner, ct).ConfigureAwait(false);
+                    return;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                finally { reader.Offered = null; }
+            }
+            Say("the phone did not come over to Wi-Fi");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { if (!ct.IsCancellationRequested) Say(ex.Message); }
+        catch (OperationCanceledException) { }
+
+        void Say(string why) => _svc.Transfer.Audit.Log(new AuditEntry { Category = AuditCategory.Transfer, Action = "StaysOnBluetooth", Status = "Warning", PeerName = job.PeerName, Summary = $"The transfer from {job.PeerName} stays on Bluetooth: {why}." });
+    }
+
     private async Task HandleAsync(PayloadReader reader, PbMessage intro, string name, string type, CancellationToken ct)
     {
         var settings = _svc.Settings.Current;
@@ -118,7 +183,7 @@ internal sealed class QuickShareReceive
 
         string root = settings.DownloadFolder;
         long total = 0;
-        var job = _job = new TransferJob { Direction = TransferDirection.Receive, Kind = PeerKind.QuickShare, PeerName = name, PeerAddress = _remote.ToString(), PairingCode = _channel.Pin };
+        var job = _job = new TransferJob { Direction = TransferDirection.Receive, Kind = PeerKind.QuickShare, PeerName = name, PeerAddress = _remote?.ToString() ?? "Bluetooth", PairingCode = _channel.Pin };
         if (files.Count > 0)
         {
             if (files.Count > 10_000) { await RefuseAsync(Frames.Reject).ConfigureAwait(false); return; }
@@ -135,7 +200,7 @@ internal sealed class QuickShareReceive
                 list.Add(p); _files[id] = new Slot { Progress = p, FinalPath = path };
             }
             job.SetManifest(list, total, list.Count == 1 ? list[0].Path : $"{list.Count:N0} files");
-            job.LinkText = LocalNet.LinkTowards(_remote);
+            job.LinkText = _remote != null ? LocalNet.LinkTowards(_remote) : "Bluetooth";
             job.CancelHook = () => { Stop("Cancelled on this PC."); return Task.CompletedTask; };
             _svc.Transfer.Register(job);
             if (!IncomingFiles.HasRoom(root, total))
@@ -186,6 +251,7 @@ internal sealed class QuickShareReceive
         job.SetStatus(TransferStatus.Transferring);
         await reader.SendAsync(Frames.Answer(Frames.Accept), ct).ConfigureAwait(false);
         _decided.TrySetResult(true);
+        if (_remote == null && total > Upgrade.WorthIt && _svc.Radio != null) _ = SpeedUpAsync(reader, ct);
 
         // ---- data. File chunks arrive through StoreAsync while we wait for texts.
         int textsLeft = texts.Count;

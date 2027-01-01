@@ -16,7 +16,7 @@
 
 #define AppName "AirBridge LAN"
 #define AppExe  "AirBridge.exe"
-#define AppVer  "1.4.0"
+#define AppVer  "1.5.0"
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #define Integration "-NoProfile -ExecutionPolicy Bypass -File """"{app}\AirBridge-Integration.ps1"""" -Action "
 
@@ -49,7 +49,7 @@ UsedUserAreasWarning=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "firewall"; Description: "&Allow AirBridge in Windows Firewall, for local networks only (recommended: other devices then find this PC, and no permission question appears each time)"; GroupDescription: "Receiving:"
-Name: "contextmenu"; Description: "Add ""Send with &AirBridge"" to the right-click menu of files and folders"; GroupDescription: "Quick sending:"
+Name: "contextmenu"; Description: "Add ""Send with &AirBridge"" to the right-click menu of files and folders, and AirBridge to the Share window (Windows 11)"; GroupDescription: "Quick sending:"
 Name: "autostart"; Description: "&Start with Windows, hidden in the notification area (Ctrl+Alt+B opens it)"; GroupDescription: "Quick sending:"
 
 [Files]

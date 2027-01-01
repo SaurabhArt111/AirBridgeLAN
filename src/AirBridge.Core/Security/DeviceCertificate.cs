@@ -74,5 +74,8 @@ public static class PairingCode
 
     public static string Format(string code) => code.Length == 6 ? $"{code[..3]} {code[3..]}" : code;
 
+    /// <summary>Binds a PC to a number without showing it yet.</summary>
+    public static string Commit(string nonce) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(nonce)));
+
     public static string NewNonce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 }

@@ -125,7 +125,7 @@ internal sealed class LocalSendReceive
         }
 
         ApprovalResult decision = new(false);
-        if (trusted && text == null) decision = new(true);
+        if (trusted && text == null) { decision = new(true); _job.AcceptedAlways = true; }
         else if (_svc.Transfer.ApprovalHandler is { } ask)
         {
             var answer = ask(new IncomingTransferRequest

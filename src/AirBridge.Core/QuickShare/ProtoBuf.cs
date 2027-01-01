@@ -68,6 +68,15 @@ internal sealed class PbMessage
 
     // Protobuf rule: the last one wins.
     public long Int(int field, long fallback = 0) { for (int i = _fields.Count - 1; i >= 0; i--) if (_fields[i].Field == field && !_fields[i].IsData) return (long)_fields[i].Number; return fallback; }
+    /// <summary>A list of numbers, in either of its two spellings.</summary>
+    public List<long> Ints(int field)
+    {
+        var r = new List<long>();
+        foreach (var f in _fields.Where(f => f.Field == field))
+            if (!f.IsData) r.Add((long)f.Number);
+            else for (int at = 0; at < f.Data.Length;) r.Add((long)Varint(f.Data.Span, ref at));
+        return r;
+    }
     public ReadOnlyMemory<byte>? Data(int field) { for (int i = _fields.Count - 1; i >= 0; i--) if (_fields[i].Field == field && _fields[i].IsData) return _fields[i].Data; return null; }
     public byte[] Bytes(int field) => Data(field)?.ToArray() ?? Array.Empty<byte>();
     public string Text(int field) => Data(field) is { } d ? Encoding.UTF8.GetString(d.Span) : "";

@@ -17,6 +17,7 @@ public static class AppServices
     public static LocalSendService Phones { get; private set; } = null!;
     public static QuickShareService QuickShare { get; private set; } = null!;
     public static WebPageService Page { get; private set; } = null!;
+    public static NearbyRadio Radio { get; private set; } = null!;
     public static TransferModeController Controller { get; private set; } = null!;
     public static ThemeService Theme { get; private set; } = null!;
 
@@ -30,7 +31,7 @@ public static class AppServices
     public static void Initialize(DispatcherQueue dispatcher)
     {
         AppPaths.EnsureUserDir();
-        Outbox.Clean();
+        Outbox.Clean(Program.ShellInboxes().Select(i => Path.Combine(Path.GetDirectoryName(i)!, "outbox")));
         Ui = new DispatcherQueueUi(dispatcher);
         Settings = SettingsStore.Load();
 
@@ -45,6 +46,7 @@ public static class AppServices
         Transfer = new FileTransferService(Settings, Audit, Certificate, Self);
         Phones = new LocalSendService(Settings, Audit, Certificate, Self, Transfer);
         QuickShare = new QuickShareService(Settings, Audit, Self, Transfer);
+        QuickShare.UseRadio(Radio = new NearbyRadio());
         Page = new WebPageService(Settings, Audit, Self, Transfer);
         Controller = new TransferModeController(Network, Discovery, Transfer, Phones, QuickShare, Page, Settings, Audit, Certificate, Self);
         Theme = new ThemeService();

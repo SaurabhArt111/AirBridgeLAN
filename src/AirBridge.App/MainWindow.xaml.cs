@@ -250,7 +250,8 @@ public sealed partial class MainWindow : Window
             bool accepted = await ShowDialogAsync(dialog, r.Job) == ContentDialogResult.Primary;
             Notifications.Answered(id);
             accepted = answer ?? accepted;
-            if (accepted && wasHidden) App.Flyout.Show();        // progress in the small panel
+            // Show how it is going: in the small panel, or in the window if that is what the person is looking at.
+            if (accepted) { if (wasHidden) App.Flyout.Show(); else NavigateTo("transfers"); }
             return new ApprovalResult(accepted, accepted && r.CanRemember && remember.IsChecked == true);
         });
 
@@ -290,7 +291,7 @@ public sealed partial class MainWindow : Window
         string kind = r.Kind switch { PeerKind.LocalSend => "LocalSend", PeerKind.QuickShare => "Quick Share", PeerKind.Browser => "page of this PC", _ => r.PeerOs.Split(" (")[0] };
         panel.Children.Add(new TextBlock
         {
-            Text = $"{r.FileCount:N0} {(r.FileCount == 1 ? "item" : "items")}, {Fmt.Bytes(r.TotalBytes)} in total. From {r.PeerAddress}{(kind.Length > 0 ? $", {kind}" : "")}.",
+            Text = $"{r.FileCount:N0} {(r.FileCount == 1 ? "item" : "items")}, {Fmt.Bytes(r.TotalBytes)} in total. {(r.PeerAddress == "Bluetooth" ? "Over Bluetooth" : "From " + r.PeerAddress)}{(kind.Length > 0 ? $", {kind}" : "")}.",
             Style = Resource<Style>("CaptionSecondaryStyle"), TextWrapping = TextWrapping.Wrap,
         });
 
@@ -315,6 +316,12 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(new TextBlock
             {
                 Text = $"There is no code to compare here, and anybody in this network can call their device \"{r.PeerName}\". Accept only if you know who is sending right now.",
+                TextWrapping = TextWrapping.Wrap, Style = Resource<Style>("CaptionSecondaryStyle"),
+            });
+        if (r.Job?.HasOldCode == true)
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"{r.PeerName} has an older AirBridge, whose code is easier to imitate. Install the current version there as well.",
                 TextWrapping = TextWrapping.Wrap, Style = Resource<Style>("CaptionSecondaryStyle"),
             });
         if (r.CanRemember) panel.Children.Add(remember);         // only if the device proved its identity with a certificate

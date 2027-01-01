@@ -76,8 +76,6 @@ rem  4. Visual Studio with the C++ tools that the WinUI XAML compiler needs
 rem ---------------------------------------------------------------
 :vs_step
 set "PF86=%ProgramFiles(x86)%"
-set "VSWHERE=%PF86%\Microsoft Visual Studio\Installer\vswhere.exe"
-set "VS_RANGE=[18.0,)"
 set "VSSETUP=%PF86%\Microsoft Visual Studio\Installer\setup.exe"
 
 set "REQ=Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Workload.NativeDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
@@ -89,7 +87,7 @@ call :find_vs
 if defined VSPATH goto vs_ready
 
 set "ANYVS="
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "%VS_RANGE%" -property installationPath`) do set "ANYVS=%%i"
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Find-VisualStudio.ps1"`) do set "ANYVS=%%i"
 if defined ANYVS goto vs_modify
 goto vs_install
 
@@ -183,8 +181,7 @@ goto :eof
 
 :find_vs
 set "VSPATH="
-if not exist "%VSWHERE%" goto :eof
-for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "%VS_RANGE%" -requires %REQ% -property installationPath`) do set "VSPATH=%%i"
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Find-VisualStudio.ps1" -Requires "%REQ%"`) do set "VSPATH=%%i"
 goto :eof
 
 :need_vs_closed

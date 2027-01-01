@@ -100,6 +100,7 @@ public static class Win32
         AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(Hwnd(w)));
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
@@ -118,7 +119,7 @@ public static class Win32
     public static void BringToFront(Window w)
     {
         var h = Hwnd(w);
-        ShowWindow(h, 9 /* SW_RESTORE */);
+        if (IsIconic(h)) ShowWindow(h, 9 /* SW_RESTORE */);         // only then: it would also turn a maximized window back into a small one
         SetForegroundWindow(h);
     }
 }

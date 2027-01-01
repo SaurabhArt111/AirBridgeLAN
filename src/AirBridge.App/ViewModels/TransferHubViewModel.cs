@@ -25,6 +25,8 @@ public sealed partial class PeerViewModel : ObservableObject
     /// <summary>It announces itself, but nothing gets through to it.</summary>
     [ObservableProperty] private bool _isBlocked;
     [ObservableProperty] private double _progress;
+    /// <summary>Only sending right now: nothing can be sent back to it.</summary>
+    public bool IsGuest => DeviceId.StartsWith("guest:", StringComparison.Ordinal);
 
     public void ShowJob(TransferJob? j)
     {
@@ -45,7 +47,7 @@ public sealed partial class PeerViewModel : ObservableObject
     public void Update(Peer p)
     {
         Model = p;
-        Name = p.Name; Os = p.Os; Address = p.Address.ToString(); Link = p.LinkDescription;
+        Name = p.Name; Os = p.Os; Address = p.Address.Equals(System.Net.IPAddress.None) ? "" : p.Address.ToString(); Link = p.LinkDescription;
         Initials = MakeInitials(p.Name);
         LinkGlyph = p.Kind != PeerKind.AirBridge ? (p.DeviceType == "mobile" ? "\uE8EA" : "\uE977") : p.LinkDescription.StartsWith("Wi-Fi", StringComparison.OrdinalIgnoreCase) ? "\uE701" : "\uE839";
         Details = string.Join("\n", new[] { p.Name, p.Os, p.LinkDescription, Address }.Where(x => x.Length > 0).Distinct());
@@ -86,6 +88,8 @@ public sealed partial class TransferHubViewModel : ObservableObject
     [ObservableProperty] private string _message = "";
     /// <summary>Advice that appears when nothing was found for a while.</summary>
     [ObservableProperty] private string _searchHint = "";
+    /// <summary>A phone nearby is about to share something.</summary>
+    [ObservableProperty] private string _shareHint = "";
     private string? _pendingText;
     /// <summary>Devices that found no seat on the radar.</summary>
     public ObservableCollection<PeerViewModel> MorePeers { get; } = new();
@@ -136,7 +140,25 @@ public sealed partial class TransferHubViewModel : ObservableObject
         int mine = ++_searches;
         await Task.Delay(TimeSpan.FromSeconds(20)).ConfigureAwait(true);
         if (mine == _searches && IsSearching)
-            SearchHint = "Still nothing? The other PC needs AirBridge 1.4 with Transfer Mode on. Guest and office Wi-Fi often keep devices apart; a cable or your own router always works.";
+            SearchHint = "Still nothing? The other PC needs AirBridge with Transfer Mode on. Guest and office Wi-Fi often keep devices apart; a cable or your own router always works."
+                + (_settings.Current.NearbyEnabled && _settings.Current.QuickShareEnabled && !_quickShare.IsNearbyOn ? " Turn Bluetooth on to find Android phones that are not in the same Wi-Fi as well." : "");
+    }
+
+    private const string NearbyGuest = "guest:nearby";
+
+    private static bool Matches(Peer p, TransferJob j) =>
+        p.DeviceId == "guest:" + j.Id.ToString("N") || (j.PeerDeviceId != null ? j.PeerDeviceId == p.DeviceId : j.Kind == p.Kind && (j.PeerAddress == p.Address.ToString() || j.PeerName == p.Name));
+
+    /// <summary>
+    /// A phone that sends with Quick Share is not in the list of devices: it only receives while its Quick Share screen is open. It gets a
+    /// place for as long as it sends, and so does a phone that has its share sheet open but has not chosen this PC yet.
+    /// </summary>
+    private List<Peer> Guests(List<Peer> known)
+    {
+        var guests = _transfer.Jobs.Where(j => j.IsActive && j.Direction == TransferDirection.Receive && !known.Any(p => Matches(p, j)))
+            .Select(j => new Peer { Kind = j.Kind, DeviceId = "guest:" + j.Id.ToString("N"), Name = j.PeerName, DeviceType = j.Kind == PeerKind.AirBridge ? "desktop" : "mobile", LinkDescription = j.LinkText }).ToList();
+        if (guests.Count == 0 && _quickShare.SomebodyShares) guests.Add(new Peer { Kind = PeerKind.QuickShare, DeviceId = NearbyGuest, Name = "A phone nearby", DeviceType = "mobile", LinkDescription = "Quick Share is open" });
+        return guests;
     }
 
     private void SyncPeers()
@@ -144,7 +166,9 @@ public sealed partial class TransferHubViewModel : ObservableObject
         // A PC with AirBridge answers both ways; show it once, with the faster and resumable protocol.
         var pcs = _discovery.Peers;
         var current = pcs.Concat(_phones.Peers.Where(p => pcs.All(c => !string.Equals(c.Fingerprint, p.Fingerprint, StringComparison.OrdinalIgnoreCase))))
-            .Concat(_quickShare.Peers.Where(p => pcs.All(c => !c.Address.Equals(p.Address)))).Concat(_page.Peers).ToList();
+            .Concat(_quickShare.Peers.Where(p => pcs.All(c => !c.Address.Equals(p.Address) && !(p.Mac != null && c.Name == p.Name)))).Concat(_page.Peers).ToList();
+        current.AddRange(Guests(current));
+        ShareHint = current.Any(p => p.DeviceId == NearbyGuest) ? $"A phone nearby has Quick Share open. Choose \"{Environment.MachineName}\" in its list to send to this PC." : "";
         // Remove vanished peers, update known ones in place (keeps the UI from flickering), add new ones.
         foreach (var gone in Peers.Where(p => current.All(c => c.DeviceId != p.DeviceId)).ToList()) Peers.Remove(gone);
         foreach (var p in current)
@@ -161,7 +185,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         LinkAdvice = Shell.IsActive && Shell.LinkGlyph != "\uE701" && Peers.Where(p => p.Model.Kind == PeerKind.AirBridge).Select(p => LinkInfo.SlowPeerHint(p.Name, p.Link)).FirstOrDefault(h => h.Length > 0) is { } hint
             ? hint : Shell.IsSlowLink ? Shell.SpeedHint : "";
         BlockedAdvice = Shell.IsActive && Peers.FirstOrDefault(p => p.IsBlocked) is { } b
-            ? $"{b.Name} is in this network, but its firewall or antivirus does not let AirBridge in, so nothing can be sent to it. On that PC, install AirBridge 1.4 with its Setup and leave \"Allow AirBridge in Windows Firewall\" ticked. If another antivirus is installed there, allow AirBridge in it too."
+            ? $"{b.Name} is in this network, but its firewall or antivirus does not let AirBridge in, so nothing can be sent to it. On that PC, install AirBridge 1.5 with its Setup and leave \"Allow AirBridge in Windows Firewall\" ticked. If another antivirus is installed there, allow AirBridge in it too."
             : "";
         ShowJobs();
     }
@@ -169,9 +193,11 @@ public sealed partial class TransferHubViewModel : ObservableObject
     /// <summary>Progress around the avatars.</summary>
     private void ShowJobs()
     {
+        var shown = Peers.Where(p => p.IsGuest).Select(p => p.DeviceId);
+        if (!Guests(Peers.Where(p => !p.IsGuest).Select(p => p.Model).ToList()).Select(g => g.DeviceId).ToHashSet().SetEquals(shown)) { SyncPeers(); return; }
         if (Peers.Count == 0) return;
         var active = _transfer.Jobs.Where(j => j.IsActive).ToList();
-        foreach (var p in Peers) p.ShowJob(active.LastOrDefault(j => j.PeerDeviceId == p.DeviceId || j.PeerDeviceId == null && j.Kind == p.Model.Kind && j.PeerAddress == p.Address));
+        foreach (var p in Peers) p.ShowJob(active.LastOrDefault(j => Matches(p.Model, j)));
     }
 
     /// <summary>Starts serving the page for phones. Returns the reason if that is not possible.</summary>
@@ -215,12 +241,15 @@ public sealed partial class TransferHubViewModel : ObservableObject
 
     // ------------------------------------------------------------------------------------ sending
 
+    private static string GuestHint(PeerViewModel peer) => $"{peer.Name} is only sending right now. To send something to it, open Quick Share on it (quick settings) and let everyone nearby share with it.";
+
     /// <summary>Drop on a specific PC.</summary>
     public bool SendTo(PeerViewModel peer, IReadOnlyList<string> paths)
     {
         var valid = paths.Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
         if (valid.Count == 0) { Message = "Nothing to send - those items are not regular files or folders."; return false; }
         if (!Shell.IsActive) { Message = "Start Transfer Mode first."; return false; }
+        if (peer.IsGuest) { Message = GuestHint(peer); return false; }
 
         _transfer.Send(PeerEndpoint.From(peer.Model), valid);
         Message = "";                    // the transfer itself shows how it is going, and how it ended
@@ -242,7 +271,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         if (!Shell.IsActive) { Message = "Start Transfer Mode, then choose the receiving device."; return; }
         if (!autoSend) return;
         if (Peers.FirstOrDefault(p => p.IsFavorite) is { } favorite) SendPendingTo(favorite);
-        else if (Peers.Count == 1) SendPendingTo(Peers[0]);
+        else if (Peers.Where(p => !p.IsGuest).ToList() is [var only]) SendPendingTo(only);
     }
 
     /// <summary>Pasted text or link.</summary>
@@ -261,6 +290,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         if (peer != null && _pendingText != null)
         {
             if (!Shell.IsActive) { Message = "Start Transfer Mode first."; return; }
+            if (peer.IsGuest) { Message = GuestHint(peer); return; }
             _transfer.SendText(PeerEndpoint.From(peer.Model), _pendingText);
             ClearPending();
             TransferStarted?.Invoke();

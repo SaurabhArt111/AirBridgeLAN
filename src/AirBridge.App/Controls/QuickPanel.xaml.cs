@@ -49,7 +49,7 @@ public sealed partial class QuickPanel : UserControl
     private void Peer_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not PeerViewModel peer) return;
-        if (Hub.HasPending) { Hub.SendPendingToCommand.Execute(peer); return; }
+        if (Hub.HasPending || peer.IsGuest) { Hub.SendPendingToCommand.Execute(peer); return; }
         var files = PickFiles();
         if (files.Length > 0) Hub.SendTo(peer, files);
     }

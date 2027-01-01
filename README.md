@@ -5,29 +5,29 @@ Fast, encrypted file transfer between Windows PCs over an Ethernet or USB4 cable
 * **Ready when the app runs**: with the firewall option of Setup, nothing in Windows is changed and nobody is asked.
 * **Without that option**, Transfer Mode asks for permission, sets the network to *Private*, opens rules for this app and local networks only, and **Stop & Revert to Default** puts everything back. That also happens on close, sign-out, idle timeout, crash and (at the next start) after a power cut.
 * **PC to PC**: mutual TLS, parallel streams, SHA-256 of every file, automatic re-send, pause and resume, six-digit confirmation code.
-* **Phones and others**: Quick Share, a page behind a QR code, and LocalSend protocol v2 over HTTPS. You accept every transfer.
-* **Quick ways to send**: right-click menu, quick panel (Ctrl+Alt+B), drop window, Ctrl+V for files, screenshots, links and text, favorite device.
+* **Phones and others**: Quick Share (also without a common Wi-Fi), a page behind a QR code, and LocalSend protocol v2 over HTTPS. You accept every transfer.
+* **Quick ways to send**: right-click menu, Windows Share, quick panel (Ctrl+Alt+B), drop window, Ctrl+V for files, screenshots, links and text, favorite device.
 * **Activity log**: encrypted, searchable, export to CSV/JSON.
 
-## New in 1.4
+## New in 1.5
 
-**Devices find each other, and sending arrives**
-* AirBridge listens on **every** network adapter at the same time. Before, it used one, so a PC on Wi-Fi and a PC on the cable of the same router did not see each other.
-* If a router swallows announcements between its devices, AirBridge asks the neighbours directly.
-* It tests whether a found PC can really be reached, over which address, and says so **before** you send: "Blocked by its firewall", with what to do.
-* Leftover "block" rules of Windows Firewall for AirBridge (created when its question was closed) are the usual reason for "did not answer". They are now switched off while AirBridge runs, or for good with the option in Setup.
-* **No permission question any more**: Setup can allow AirBridge in the firewall for local networks. Transfer Mode then starts with the app, changes nothing in Windows and does not switch itself off in the middle of a job. Both can be changed in Settings.
+**Android phones without a common Wi-Fi**
+* With Bluetooth on, a phone finds this PC in Share > Quick Share even if both are in different networks or in none. The transfer starts over Bluetooth; then the PC opens a small Wi-Fi of its own (WPA2, a new random password each time), the phone moves over, and the link closes afterwards.
+* The other way round, phones with their Quick Share screen open appear in AirBridge over Bluetooth, and this PC joins the Wi-Fi the phone opens for the transfer, then returns to its own.
+* **Direct link for every phone, also iPhones:** "Show the code" > "Not in the same Wi-Fi?" shows two codes, one to join, one to open the page.
+* A phone nearby that has its share sheet open is shown, before it has chosen a device.
 
-**Huge folders**
-* The connection is made first and the folder is read afterwards, with a counter. 758,315 files no longer time out.
-* Files that are locked, vanish, or have a name Windows cannot store are **left out and listed**; the rest arrives. Before, one such file ended everything.
-* Small files are checked in parallel and use far less memory: 200,000 files in 16 seconds in the test.
+**You see what is moving**
+* A card "In progress" at the top of the Transfer Hub for every transfer, whatever the device and the way. A phone that sends gets its own place on the radar.
+* While you work in another program, a notification with a progress bar.
 
-**Quick Share from Android**: photos were cancelled while the question was still on the screen, because the phone's status messages were taken for "gave up". Fixed.
+**AirBridge in the Share window of Windows 11**: Explorer, Photos, Edge and other programs > Share > AirBridge LAN, for files, links and text. It comes with the right-click menu.
 
-**Interface**: quick panel in clear sections (waiting, nearby, transfers), three cards for PC, Android and iPhone instead of a block of text, messages at the top that go away when they no longer apply, and the accept question also as a notification with Accept and Decline.
+**Safer confirmation code between PCs**: until 1.4, somebody in the middle of the network could have tried numbers until both PCs showed the same code. Both sides now commit to their numbers first. AirBridge says so if the other PC still has an older version.
 
-1.0 to 1.4 can send to each other; the improvements for huge folders and for finding devices need **1.4 on both PCs**. **Upgrading from 1.0 / 1.1:** install over it, then use Settings > Data and help > **Import** once.
+**Fixed**: a maximized window became small again when a dialog opened; a "Ctrl+V" label floated over the window; "Stop & Revert" was offered although nothing had been changed. If the other device accepts by itself (LocalSend's "Quick Save"), or this PC does because you chose "Always accept", the transfer now says so.
+
+1.0 to 1.5 can send to each other. The safer code needs **1.5 on both PCs**. **Upgrading from 1.0 / 1.1:** install over it, then use Settings > Data and help > **Import** once.
 
 ### Which cable?
 
@@ -45,16 +45,15 @@ Fast, encrypted file transfer between Windows PCs over an Ethernet or USB4 cable
 * **Microsoft's Nearby Sharing.** It only connects Windows PCs with each other, and AirBridge on both PCs does that faster.
 * Account-based sharing of phone makers.
 
-> ## Verification status of 1.4: read this first
+> ## Verification status of 1.5: read this first
 >
 > | Area | Status |
 > |---|---|
-> | Finding and reaching PCs | **Tested** between two separate network environments (Linux): two networks, one of them blocked, all blocked, broadcasts swallowed, program closed. |
-> | Transfer engine, huge folders, skipped files | **Tested** with up to 200,000 files, vanished, changed and unsuitable files, and against version 1.3 in both directions. |
-> | Quick Share | **Tested** against a second implementation written separately from the public protocol description, now including phones that send messages while the question is open. **The fix has not been tried with an actual phone yet.** |
-> | LocalSend, page for iPhones | All earlier tests repeated. The page works on an actual iPhone (1.3). |
-> | Windows Firewall rules, starting without a question | Logic **tested** with a stand-in; the calls to Windows Firewall itself **have not run on Windows yet**. See test 2. |
-> | Windows user interface | C# and all bindings type-checked, members compared with the published Windows API. **The changed screens have not been seen on Windows yet.** |
+> | Quick Share without a common network: messages, change from Bluetooth to Wi-Fi, cancelling at any moment, falling back | **Tested** with stand-ins for the radios, and against a second implementation written separately from Google's published source. **Not tried with an actual phone, Bluetooth adapter or Wi-Fi card yet.** See tests 6c to 6f. |
+> | Bluetooth, Wi-Fi Direct and Share code of the app | Checked against the published signatures of the Windows API. **Has not run on Windows yet.** |
+> | Confirmation code | **Tested** 1.5 with 1.5, 1.4 and 1.3 in both directions. |
+> | Finding PCs, transfer engine, huge folders, LocalSend, page for iPhones | All earlier tests repeated. |
+> | Windows user interface | C# and all bindings type-checked. **The changed screens have not been seen on Windows yet.** |
 > | Installer script, PowerShell | Compiled with Inno Setup; scripts parsed. |
 
 ---
@@ -100,6 +99,7 @@ Publish-AirBridge.bat
 | `%LOCALAPPDATA%\AirBridge`: settings, encrypted log, device key | first start | delete the folder |
 | `%ProgramData%\AirBridge`: recovery file, written by the helper only | Transfer Mode on | recovery file removed on restore |
 | `HKLM\Software\Classes` entries, and on Windows 11 a small identity package with its self-signed certificate in *Local Computer > Trusted People* | right-click menu added | menu removed or app uninstalled |
+| A Wi-Fi network "DIRECT-..-AirBridge" of this PC, or a stay in the phone's one | only during a Quick Share transfer without a common network, or while the direct link is open | by itself, right afterwards |
 | `HKCU\...\Run` entry | "Start with Windows" switched on | switched off or uninstalled |
 
 `Publish-AirBridge.bat` creates the certificate for the Windows 11 menu once on the build PC; its private key cannot be exported. That store only allows app packages signed with this key to be installed; it does not make Windows trust programs or websites.
@@ -128,7 +128,7 @@ Record the baseline first: `Get-NetIPConfiguration`, `Get-NetConnectionProfile`,
 
 | # | Test | Expected |
 |---|---|---|
-| 1 | Install 1.4 with its Setup on **both** PCs, firewall option ticked, and start it | No UAC prompt from AirBridge. "Transfer Mode Active". Each PC appears on the other within about 10 seconds. |
+| 1 | Install 1.5 with its Setup on **both** PCs, firewall option ticked, and start it | No UAC prompt from AirBridge. "Transfer Mode Active". Each PC appears on the other within about 10 seconds. |
 | 2 | `Get-NetFirewallRule -DisplayName "AirBridge LAN*"` | Two allow rules, group "AirBridge LAN". `Get-NetConnectionProfile` is unchanged. |
 | 3 | Settings: switch the firewall option off, start Transfer Mode, answer the UAC prompt with No, then with Yes | "Nothing was changed"; then the mode with "Stop & Revert". Switch the option on again. |
 | 3a | One PC on Wi-Fi, the other on a cable of the same router | They find each other. |
@@ -138,6 +138,11 @@ Record the baseline first: `Get-NetIPConfiguration`, `Get-NetConnectionProfile`,
 | 6 | Phone with LocalSend on the same Wi-Fi: send a photo each way, and a text | Works both ways after accepting. |
 | 6a | Android: Share > Quick Share > this PC, and the other way with Quick Share open on the phone | Same four digits; works both ways. |
 | 6b | iPhone: scan the code from "iPhone or any phone", send a photo, download one | Works both ways after accepting. |
+| 6c | Phone and PC in **different** networks (or the phone's Wi-Fi without a network), Bluetooth on for both: Share > Quick Share > this PC, a video of 100 MB or more | It is found, same four digits; the transfer says "Bluetooth", after some seconds "Direct Wi-Fi", and gets fast. |
+| 6d | The same the other way: open Quick Share on the phone, everyone nearby may share | The phone appears as "Nearby, Bluetooth". The PC may leave its Wi-Fi for the transfer and returns to it. |
+| 6e | Open the share sheet on the phone and do not choose anything | "A phone nearby" appears in the Transfer Hub. |
+| 6f | "Show the code" > "Not in the same Wi-Fi?" with an iPhone | It joins the Wi-Fi with the first code and opens the page with the second. |
+| 6g | Explorer > Share > AirBridge LAN (perhaps under "More apps"); the same from Photos and with a page in Edge | The quick panel opens with the item ready to send. |
 | 6c | Tick "Always accept" for the other PC, send again | No question; a notification at the end. |
 | 6d | Close the window, wait 10 seconds, look at Task Manager | About 0 % CPU, efficiency mode, little memory. Ctrl+Alt+B opens the panel. |
 | 7 | Pull the cable during a big file, plug it back, press Resume | Continues instead of starting over. |

@@ -76,7 +76,10 @@ internal sealed class LocalSendSend
             _job.SetBytes(0);
 
             _job.SetStatus(TransferStatus.WaitingForAccept);
+            var asked = System.Diagnostics.Stopwatch.StartNew();
             var accepted = await PrepareAsync(http, ct).ConfigureAwait(false);
+            // Nobody can read a question and press a button this fast. People wonder why the other device did not ask.
+            if (_text == null && asked.ElapsedMilliseconds < 600) _job.Note = $"{_peer.Name} accepted by itself, without a question. In LocalSend that is its \"Quick Save\" setting.";
             if (accepted == null)                                           // the text was shown, or the receiver already has everything
             {
                 foreach (var f in _job.Files) { f.Status = FileStatus.Done; f.StartedUtc ??= DateTime.UtcNow; f.CompletedUtc = DateTime.UtcNow; }

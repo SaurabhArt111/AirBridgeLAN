@@ -35,10 +35,8 @@ if not exist "%PROJ%" (
 
 rem ---- find Visual Studio's MSBuild (.NET 10 needs Visual Studio 2026 = 18.x; the XAML compiler needs its C++ tools)
 set "PF86=%ProgramFiles(x86)%"
-set "VSWHERE=%PF86%\Microsoft Visual Studio\Installer\vswhere.exe"
-set "VS_RANGE=[18.0,)"
 set "VSPATH="
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -version "%VS_RANGE%" -requires Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Find-VisualStudio.ps1" -Requires "Microsoft.VisualStudio.Workload.ManagedDesktop Microsoft.VisualStudio.Component.VC.Tools.x86.x64"`) do set "VSPATH=%%i"
 if not defined VSPATH goto no_vs
 set "MSBUILD=%VSPATH%\MSBuild\Current\Bin\MSBuild.exe"
 if not exist "%MSBUILD%" goto no_vs

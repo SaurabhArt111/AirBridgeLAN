@@ -116,6 +116,7 @@ public partial class App : Application
     {
         try { if (Program.TakeShowRequest()) MainWindow!.ShowFromTray(); } catch (IOException) { }
         var paths = new List<string>();
+        string? text = null;
         foreach (var inbox in Program.ShellInboxes())
         {
             try
@@ -123,17 +124,23 @@ public partial class App : Application
                 if (!Directory.Exists(inbox)) continue;
                 foreach (var file in Directory.GetFiles(inbox, "*.txt"))
                 {
-                    paths.AddRange(File.ReadAllLines(file));
+                    paths.AddRange(File.ReadAllLines(file).Select(l => ShareTarget.Resolve(inbox, l)));
+                    File.Delete(file);
+                }
+                foreach (var file in Directory.GetFiles(inbox, "*" + ShareTarget.TextExtension))
+                {
+                    text = File.ReadAllText(file);
                     File.Delete(file);
                 }
             }
             catch (IOException) { }                      // still locked: retry on the next tick
             catch (UnauthorizedAccessException) { }
         }
-        if (paths.Count == 0) return;
+        if (paths.Count == 0 && string.IsNullOrWhiteSpace(text)) return;
 
         // No auto-send, not even to the favorite: the person always picks the device for items that came from Explorer.
-        AppServices.Hub.SetPending(AppServices.Hub.PendingPaths.Concat(paths).Distinct().ToList(), autoSend: false);
+        if (paths.Count == 0) AppServices.Hub.SetPendingText(text!);
+        else AppServices.Hub.SetPending(AppServices.Hub.PendingPaths.Concat(paths).Distinct().ToList(), autoSend: false);
         if (!AppServices.Hub.HasPending) return;
         Flyout.Show();
         if (AppServices.Settings.Current.AutoStartOnShellSend && AppServices.Shell.ActivateCommand.CanExecute(null))

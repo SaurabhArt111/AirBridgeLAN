@@ -28,6 +28,23 @@ public sealed class QuickShareService : IAsyncDisposable
     private TcpListener? _tcp;
     private CancellationTokenSource? _cts;
 
+    // ---- without a common network
+    private sealed class Near { public string Name = "", Type = ""; public byte[] Mac = Array.Empty<byte>(); public long Seen; }
+    private readonly Dictionary<string, Near> _near = new();                 // by endpoint id
+    private readonly Dictionary<string, string> _shortForms = new();         // short announcement -> endpoint id it stands for
+    private readonly SemaphoreSlim _reading = new(1, 1);
+    private readonly Dictionary<string, TaskCompletionSource<(Stream, IDisposable, IPAddress)>> _expected = new();
+    private bool _radioOn;
+    private int _starting, _ticks;
+    private long _sharingSeen = -1_000_000;
+    private const int Forget = 20_000;
+
+    internal INearbyRadio? Radio { get; private set; }
+    /// <summary>Bluetooth is on and phones without a common network can find this PC.</summary>
+    public bool IsNearbyOn => _radioOn;
+    /// <summary>A phone nearby has its share sheet open. It does not say who it is before it connects.</summary>
+    public bool SomebodyShares => IsRunning && Environment.TickCount64 - Volatile.Read(ref _sharingSeen) < 12_000;
+
     internal string EndpointId { get; private set; } = "";
     internal byte[] EndpointInfo { get; private set; } = Array.Empty<byte>();
     internal string Name => _self.Name;
@@ -40,6 +57,107 @@ public sealed class QuickShareService : IAsyncDisposable
         Settings = settings; _audit = audit; _self = self; Transfer = transfer;
         transfer.QuickShare = this;
     }
+
+    /// <summary>The app hands in Bluetooth and Wi-Fi Direct; without it everything works over the network only.</summary>
+    public void UseRadio(INearbyRadio radio)
+    {
+        Radio = radio;
+        radio.Connected += s =>
+        {
+            if (_cts is { IsCancellationRequested: false } cts) Serve(new SecureChannel(s, s, slow: true), null, cts.Token); else s.Dispose();
+        };
+        radio.Heard += OnHeard;
+        radio.SharingHeard += () => { bool isNew = !SomebodyShares; Volatile.Write(ref _sharingSeen, Environment.TickCount64); if (isNew) PeersChanged?.Invoke(); };
+    }
+
+    private async Task StartRadioAsync()
+    {
+        if (Radio is not { } radio || _radioOn || !Settings.Current.NearbyEnabled || Interlocked.Exchange(ref _starting, 1) == 1) return;
+        try
+        {
+            if (await radio.GetAddressAsync().ConfigureAwait(false) is not { } mac) return;                        // tried again later
+            var (id, info) = (EndpointId, EndpointInfo);
+            byte[] full = Nearby.Announcement(id, info, mac);
+            await radio.StartAsync(longFormOnAir => new BluetoothAdvert(Nearby.Header(full, longFormOnAir), full)).ConfigureAwait(false);
+            _radioOn = true;
+            if (!IsRunning) { _radioOn = false; radio.Stop(); return; }
+            _audit.Log(AuditCategory.System, "NearbyStarted", "Phones can find this PC over Bluetooth, also without a common Wi-Fi.");
+        }
+        catch (Exception ex)                                                     // whatever a Bluetooth driver comes up with must not stop the rest
+        {
+            if (_radioFailed) return;
+            _radioFailed = true;
+            _audit.Log(AuditCategory.System, "NearbyUnavailable", $"Sharing without a common Wi-Fi is not available: {ex.Message}", "Warning");
+        }
+        finally { Interlocked.Exchange(ref _starting, 0); }
+    }
+    private bool _radioFailed;
+
+    private void OnHeard(byte[] data, Func<Task<byte[]?>> readLong)
+    {
+        if (!IsRunning) return;
+        var (kind, id, info, mac) = Nearby.Read(data);
+        if (kind == Nearby.What.Device) { Note(id, info, mac); return; }
+        if (kind != Nearby.What.ShortForm) return;
+
+        string key = Convert.ToHexString(data);
+        lock (_near)
+        {
+            if (_shortForms.TryGetValue(key, out var known)) { if (_near.TryGetValue(known, out var n)) n.Seen = Environment.TickCount64; return; }
+            if (!_reading.Wait(0)) return;
+            if (_shortForms.Count > 200) _shortForms.Clear();
+            _shortForms[key] = "";                                               // read once, whatever comes out of it
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (await readLong().ConfigureAwait(false) is not { } full) return;
+                var r = Nearby.Read(full);
+                if (r.Kind != Nearby.What.Device) return;
+                lock (_near) _shortForms[key] = r.EndpointId;
+                Note(r.EndpointId, r.Info, r.Mac);
+            }
+            catch (Exception) { /* out of range, or it did not want to be read */ }
+            finally { _reading.Release(); }
+        });
+    }
+
+    private void Note(string id, byte[] info, byte[] mac)
+    {
+        var (name, type) = Frames.ReadEndpointInfo(info);
+        if (name == null || id == EndpointId) return;
+        bool isNew;
+        lock (_near)
+        {
+            isNew = !_near.TryGetValue(id, out var n);
+            if (isNew) { if (_near.Count >= 50) return; _near[id] = n = new Near(); }
+            n!.Name = name; n.Type = type; if (mac.Length == 6) n.Mac = mac;
+            n.Seen = Environment.TickCount64;
+        }
+        if (isNew) PeersChanged?.Invoke();
+    }
+
+    /// <summary>Looks for phones over Bluetooth; only while somebody looks at the list of devices.</summary>
+    public void Listen(bool on) => Radio?.Listen(on && IsRunning && Settings.Current.NearbyEnabled);
+
+    /// <summary>The faster connection that belongs to a transfer which has started over Bluetooth.</summary>
+    internal Task<(Stream Stream, IDisposable Owner, IPAddress From)> ExpectAsync(string endpointId, CancellationToken ct)
+    {
+        var t = new TaskCompletionSource<(Stream, IDisposable, IPAddress)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_expected) _expected[endpointId] = t;
+        ct.Register(() => { lock (_expected) if (_expected.GetValueOrDefault(endpointId) == t) _expected.Remove(endpointId); t.TrySetCanceled(ct); });
+        return t.Task;
+    }
+
+    internal bool IsExpected(string endpointId) { lock (_expected) return _expected.ContainsKey(endpointId); }
+
+    internal bool Arrived(string endpointId, (Stream, IDisposable) connection, IPAddress from)
+    {
+        lock (_expected) return _expected.Remove(endpointId, out var t) && t.TrySetResult((connection.Item1, connection.Item2, from));
+    }
+
+    internal int Port => _port;
 
     /// <param name="only">Work on this address only (tests); null = on all networks of this PC.</param>
     public void Start(int port, IPAddress? only = null)
@@ -59,7 +177,34 @@ public sealed class QuickShareService : IAsyncDisposable
         var cts = _cts = new CancellationTokenSource();
         _ = Task.Run(() => AcceptAsync(tcp, cts.Token));
         JoinNetworks();
-        _networks = new Timer(_ => JoinNetworks(), null, 10_000, 10_000);
+        _ = Task.Run(StartRadioAsync);
+        _networks = new Timer(_ => Tick(), null, 10_000, 10_000);
+    }
+
+    private void Tick()
+    {
+        JoinNetworks();
+        if (++_ticks % 6 == 0) _ = StartRadioAsync();                            // Bluetooth may have been switched on
+        bool changed;
+        if (Transfer.ActiveJobCount > 0) return;                                 // nobody searches meanwhile, so nobody can be missed
+        lock (_near) changed = _near.Where(n => Environment.TickCount64 - n.Value.Seen > Forget).Select(n => n.Key).ToList().Count(_near.Remove) > 0;
+        long quiet = Environment.TickCount64 - Volatile.Read(ref _sharingSeen);
+        if (changed || quiet is > 12_000 and < 24_000) PeersChanged?.Invoke();
+    }
+
+    /// <summary>The setting was changed while Transfer Mode is on.</summary>
+    public void ApplySettings()
+    {
+        if (!IsRunning) return;
+        if (Settings.Current.NearbyEnabled) _ = Task.Run(StartRadioAsync); else StopRadio();
+    }
+
+    private void StopRadio()
+    {
+        if (_radioOn) { _radioOn = false; Radio?.Stop(); }
+        Radio?.Listen(false);
+        lock (_near) { _near.Clear(); _shortForms.Clear(); }
+        PeersChanged?.Invoke();
     }
 
     /// <summary>Announces this PC in every network it is in, also in those that appear later.</summary>
@@ -87,6 +232,7 @@ public sealed class QuickShareService : IAsyncDisposable
         if (cts == null) return;
         _cts = null;
         _networks?.Dispose(); _networks = null;
+        StopRadio();
         lock (_dns) { foreach (var d in _dns.Values) d.Stop(); _dns.Clear(); }
         List<QuickShareReceive> open; lock (_lock) { open = _incoming.ToList(); _announced.Clear(); }
         foreach (var r in open) r.Stop("Transfer Mode stopped.");
@@ -104,6 +250,7 @@ public sealed class QuickShareService : IAsyncDisposable
         get
         {
             var list = new List<Peer>();
+            var ids = new HashSet<string>();
             if (!IsRunning) return list;
             List<MdnsService> found; lock (_dns) found = _dns.Values.SelectMany(d => d.Services).DistinctBy(s => s.Address + ":" + s.Port).ToList();
             foreach (var s in found)
@@ -112,16 +259,26 @@ public sealed class QuickShareService : IAsyncDisposable
                 if (id.Length < 8 || id[0] != 0x23 || s.Port is < 1 or > 65535 || !s.Txt.TryGetValue("n", out var n)) continue;
                 var (name, type) = Frames.ReadEndpointInfo(Frames.FromBase64Url(n));
                 if (name == null) continue;                                         // hidden devices would refuse us anyway
+                ids.Add(System.Text.Encoding.ASCII.GetString(id, 1, 4));
                 list.Add(new Peer
                 {
                     Kind = PeerKind.QuickShare, DeviceId = "qs:" + s.Address + ":" + name, Name = name, Os = type, DeviceType = type.StartsWith("Android", StringComparison.Ordinal) ? "mobile" : "desktop",
                     Address = s.Address, Port = s.Port, LinkDescription = "Quick Share", LastSeenUtc = DateTime.UtcNow, FirstSeenUtc = DateTime.UtcNow,
                 });
             }
+            // Also reachable over Bluetooth, but the network is faster: list everybody once.
+            lock (_near)
+                foreach (var (id, n) in _near)
+                    if (n.Mac.Length == 6 && !ids.Contains(id) && list.All(p => p.Name != n.Name))
+                        list.Add(new Peer
+                        {
+                            Kind = PeerKind.QuickShare, DeviceId = "qs:bt:" + n.Name, Name = n.Name, Os = n.Type, DeviceType = n.Type.StartsWith("Android", StringComparison.Ordinal) ? "mobile" : "desktop",
+                            Mac = Nearby.MacText(n.Mac), LinkDescription = "Nearby, Bluetooth", LastSeenUtc = DateTime.UtcNow, FirstSeenUtc = DateTime.UtcNow,
+                        });
             foreach (var p in list)
             {
                 bool isNew; lock (_lock) isNew = _announced.Add(p.DeviceId);
-                if (isNew) _audit.Log(new AuditEntry { Category = AuditCategory.Peer, Action = "PeerDiscovered", Summary = $"{p.Name} appeared at {p.Address} (Quick Share, {p.Os})", PeerName = p.Name, PeerIp = p.Address.ToString(), PeerDeviceId = p.DeviceId });
+                if (isNew) _audit.Log(new AuditEntry { Category = AuditCategory.Peer, Action = "PeerDiscovered", Summary = $"{p.Name} appeared {(p.Mac != null ? "over Bluetooth" : "at " + p.Address)} (Quick Share, {p.Os})", PeerName = p.Name, PeerIp = p.Mac ?? p.Address.ToString(), PeerDeviceId = p.DeviceId });
             }
             return list;
         }
@@ -134,19 +291,22 @@ public sealed class QuickShareService : IAsyncDisposable
             try
             {
                 var tcp = await l.AcceptTcpClientAsync(ct).ConfigureAwait(false);
-                _ = Task.Run(async () =>
-                {
-                    if (!_slots.Wait(0, CancellationToken.None)) { tcp.Dispose(); return; }
-                    var r = new QuickShareReceive(this, tcp);
-                    lock (_lock) _incoming.Add(r);
-                    try { await r.RunAsync(ct).ConfigureAwait(false); }
-                    finally { lock (_lock) _incoming.Remove(r); _slots.Release(); }
-                }, CancellationToken.None);
+                Serve(new SecureChannel(tcp), ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address, ct);
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException) { break; }
             catch (SocketException) { try { await Task.Delay(100, ct).ConfigureAwait(false); } catch (OperationCanceledException) { break; } }
         }
     }
+
+    /// <param name="remote">Null = over Bluetooth.</param>
+    private void Serve(SecureChannel channel, IPAddress? remote, CancellationToken ct) => _ = Task.Run(async () =>
+    {
+        if (!_slots.Wait(0, CancellationToken.None)) { channel.Dispose(); return; }
+        var r = new QuickShareReceive(this, channel, remote);
+        lock (_lock) _incoming.Add(r);
+        try { await r.RunAsync(ct).ConfigureAwait(false); }
+        finally { lock (_lock) _incoming.Remove(r); _slots.Release(); }
+    }, CancellationToken.None);
 
     internal TransferJob Send(PeerEndpoint peer, IReadOnlyList<string> paths) => new QuickShareSend(this, peer, paths, null).Start();
     internal TransferJob SendText(PeerEndpoint peer, string text) => new QuickShareSend(this, peer, Array.Empty<string>(), text).Start();
@@ -163,6 +323,9 @@ internal sealed class PayloadReader
 
     /// <summary>(payload id, offset, data, is last) of a file.</summary>
     public Func<long, long, ReadOnlyMemory<byte>, bool, Task>? FileData { get; set; }
+
+    /// <summary>The other side offers a faster connection, or could not use ours.</summary>
+    public Action<PbMessage>? Offered { get; set; }
 
     /// <summary>The next complete small message; null when the other side said goodbye.</summary>
     public async Task<(long Id, byte[] Data)?> NextAsync(CancellationToken ct)
@@ -181,6 +344,11 @@ internal sealed class PayloadReader
                     if (v1.Message(6)?.Int(1) != 1) await _channel.SendAsync(Frames.Alive(ack: true), ct).ConfigureAwait(false);
                     break;
                 case Frames.Disconnection: return null;
+                case Frames.BandwidthUpgrade:
+                    if (v1.Message(5) is not { } u) break;
+                    if (u.Int(1) is Upgrade.LastWrite or Upgrade.SafeToClose) await _channel.OnSwitchMessageAsync((int)u.Int(1), ct).ConfigureAwait(false);
+                    else Offered?.Invoke(u);
+                    break;
                 case Frames.PayloadTransfer:
                     var t = v1.Message(4);
                     var header = t?.Message(2); var chunk = t?.Message(3);

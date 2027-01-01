@@ -18,6 +18,7 @@ public static class PeerMenu
         }
 
         menu.Items.Add(new MenuFlyoutItem { Text = peer.Details, IsEnabled = false });
+        if (peer.IsGuest) return menu;
         menu.Items.Add(new MenuFlyoutSeparator());
         Add("Send files…", "\uE8A5", () => { var f = App.Flyout.Hold(() => NativeDialogs.PickFiles(owner)); if (f.Length > 0) hub.SendTo(peer, f); });
         Add("Send a folder…", "\uE8B7", () => { if (App.Flyout.Hold(() => NativeDialogs.PickFolder(owner, "Choose a folder to send")) is { } f) hub.SendTo(peer, new[] { f }); });

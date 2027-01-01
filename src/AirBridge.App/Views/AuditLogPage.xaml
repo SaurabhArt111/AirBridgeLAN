@@ -94,7 +94,10 @@
 
                     <Button Style="{StaticResource RevertButtonStyle}" Command="{x:Bind ViewModel.Shell.StopAndRevertCommand}"
                             Content="Stop &amp; Revert to Default"
-                            Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.CanRevert), Mode=OneWay}" />
+                            Visibility="{x:Bind svc:Fn.VisOnlyFirst(ViewModel.Shell.CanRevert, ViewModel.Shell.IsLight), Mode=OneWay}" />
+                    <!-- Nothing in Windows was changed, so there is nothing to revert -->
+                    <Button Command="{x:Bind ViewModel.Shell.StopAndRevertCommand}" Content="Turn off"
+                            Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.IsLight), Mode=OneWay}" />
                 </StackPanel>
             </Border>
 

@@ -5,7 +5,8 @@
     xmlns:svc="using:AirBridge.App.Services">
 
     <!-- RootGrid is the element that carries RequestedTheme (System / Light / Dark). It stays transparent so Mica shows through. -->
-    <Grid x:Name="RootGrid">
+    <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden">
+        <!-- Without "Hidden" Windows shows "Ctrl+V" next to the mouse wherever it rests -->
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="Paste_Invoked" />
         </Grid.KeyboardAccelerators>

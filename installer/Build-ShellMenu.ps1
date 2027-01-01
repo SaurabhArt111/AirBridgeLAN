@@ -36,7 +36,7 @@ try {
     try {
         Copy-Item -Path (Join-Path $PSScriptRoot 'ShellMenu\*') -Destination $tmp -Recurse
         $now = Get-Date                               # every build gets a higher version, so an upgrade is always accepted
-        $version = '1.4.{0}.{1}' -f [int]($now.Date - [datetime]'2026-01-01').TotalDays, ($now.Hour * 60 + $now.Minute)
+        $version = '1.5.{0}.{1}' -f [int]($now.Date - [datetime]'2026-01-01').TotalDays, ($now.Hour * 60 + $now.Minute)
         $m = Join-Path $tmp 'AppxManifest.xml'
         $xml = [IO.File]::ReadAllText($m).Replace('__VERSION__', $version).Replace('__ARCH__', $Arch.ToLowerInvariant())
         [IO.File]::WriteAllText($m, $xml, (New-Object Text.UTF8Encoding $false))
@@ -49,7 +49,7 @@ try {
         Export-Certificate -Cert $cert -FilePath (Join-Path $out 'AirBridge.ShellMenu.cer') | Out-Null
     }
     finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-Output "      Right-click menu package $version"
+    Write-Output "      Right-click menu and Share package $version"
     exit 0
 }
 catch { Write-Output "      [WARNING] $($_.Exception.Message)"; exit 1 }

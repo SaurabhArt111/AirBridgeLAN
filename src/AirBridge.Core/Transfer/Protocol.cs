@@ -22,6 +22,11 @@ namespace AirBridge.Core.Transfer;
 ///    R→S accept{skip[]}                       names this PC cannot store
 ///    S→R skip{fileId,error}                   the file cannot be read (in use, gone); answered by fileresult{reason:"skipped"}
 ///
+///  Since 1.5, only if both sides say "caps":2 or more. It keeps somebody in the middle from choosing numbers until both screens happen to
+///  show the same code: the receiver is bound to its number before it learns the sender's, and each side then reveals a fresh one.
+///    R→S hello_ack{…,commit}                  SHA-256 of the receiver's second number
+///    S→R reveal{nonce}     R→S reveal{nonce}  the code is made of all four numbers
+///
 ///  DATA connections (N of them, opened by the sender after "accept"):
 ///    first message = control-framed data_hello{sessionId,token,fileId=streamIndex}; receiver answers ok.
 ///    then binary frames: [int32 fileId][int32 chunkIndex][int32 length][length bytes]; fileId = -1 ends the stream.
@@ -30,7 +35,7 @@ internal static class Proto
 {
     public const int Version = 1;
     /// <summary>Extensions this version understands; older versions send nothing (0).</summary>
-    public const int Caps = 1;
+    public const int Caps = 2;
     public const int FilesPerPart = 5000;
     public const int MaxControlBytes = 64 * 1024 * 1024;   // a 1M-file manifest still fits
     public const int MaxPreAuthBytes = 4096;
@@ -90,6 +95,7 @@ public sealed class Msg
     public string? Name { get; set; }
     public string? Os { get; set; }
     public string? Nonce { get; set; }
+    public string? Commit { get; set; }
     public int Caps { get; set; }
 
     public List<FileEntry>? Files { get; set; }
@@ -125,7 +131,7 @@ internal sealed class ControlChannel
     public async Task SendAsync(Msg m, CancellationToken ct)
     {
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(m, Proto.Json);
-        if (json.Length > Proto.MaxControlBytes) throw new InvalidOperationException("Too many files in one go for the AirBridge version on the other PC. Install AirBridge 1.4 there, or send the folder in parts.");
+        if (json.Length > Proto.MaxControlBytes) throw new InvalidOperationException("Too many files in one go for the AirBridge version on the other PC. Install AirBridge 1.5 there, or send the folder in parts.");
         var frame = new byte[4 + json.Length];
         BinaryPrimitives.WriteInt32BigEndian(frame, json.Length);
         json.CopyTo(frame, 4);

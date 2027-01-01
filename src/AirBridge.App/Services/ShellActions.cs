@@ -40,6 +40,9 @@ public static class ShellActions
         catch (System.ComponentModel.Win32Exception) { }
     }
 
+    /// <summary>Started by Explorer, a program does not inherit the package identity of this process.</summary>
+    public static void StartOutsidePackage(string exe) => Explorer($"\"{exe}\"");
+
     private static void Explorer(string arguments)
     {
         string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");

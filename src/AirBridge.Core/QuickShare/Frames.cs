@@ -7,7 +7,7 @@ namespace AirBridge.Core.QuickShare;
 internal static class Frames
 {
     // V1Frame types of the connection layer
-    public const int ConnectionRequest = 1, ConnectionResponse = 2, PayloadTransfer = 3, KeepAlive = 5, Disconnection = 6;
+    public const int ConnectionRequest = 1, ConnectionResponse = 2, PayloadTransfer = 3, BandwidthUpgrade = 4, KeepAlive = 5, Disconnection = 6;
     // V1Frame types of the sharing layer
     public const int Introduction = 1, Response = 2, PairedKeyEncryption = 3, PairedKeyResult = 4, Cancel = 6;
     public const int Accept = 1, Reject = 2, NoSpace = 3, Unsupported = 4, TimedOut = 5;
@@ -16,8 +16,13 @@ internal static class Frames
     private static byte[] Offline(int type, int field, PbWriter body) => new PbWriter().Int(1, 1).Message(2, new PbWriter().Int(1, type).Message(field, body)).ToArray();
     private static byte[] Sharing(int type, int field, PbWriter body) => new PbWriter().Int(1, 1).Message(2, new PbWriter().Int(1, type).Message(field, body)).ToArray();
 
-    public static byte[] Request(string endpointId, string name, byte[] info) => Offline(ConnectionRequest, 2,
-        new PbWriter().Text(1, endpointId).Text(2, name).Int(5, 5 /* WIFI_LAN */).Bytes(6, info).Int(8, 10_000).Int(9, 30_000));
+    /// <param name="bluetooth">Connected over Bluetooth: the other side may open a faster Wi-Fi for the rest.</param>
+    public static byte[] Request(string endpointId, string name, byte[] info, bool bluetooth = false)
+    {
+        var w = new PbWriter().Text(1, endpointId).Text(2, name);
+        if (bluetooth) w.Int(5, Upgrade.Bluetooth).Int(5, Upgrade.Hotspot); else w.Int(5, Upgrade.Lan);
+        return Offline(ConnectionRequest, 2, w.Bytes(6, info).Int(8, 10_000).Int(9, 30_000));
+    }
 
     public static byte[] Connected() => Offline(ConnectionResponse, 3, new PbWriter().Int(1, 0).Int(3, 1).Message(4, new PbWriter().Int(1, 3 /* WINDOWS */)));
     public static byte[] Alive(bool ack) => Offline(KeepAlive, 6, new PbWriter().Int(1, ack ? 1 : 0));

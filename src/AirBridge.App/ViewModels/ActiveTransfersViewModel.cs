@@ -55,7 +55,7 @@ public sealed partial class TransferItemViewModel : ObservableObject
         var j = Job;
         Title = j.Title;
         bool send = j.Direction == TransferDirection.Send;
-        PeerText = send ? $"to {j.PeerName}" : $"from {j.PeerName}";
+        PeerText = (send ? $"to {j.PeerName}" : $"from {j.PeerName}") + (j.LinkText is "Bluetooth" or "Direct Wi-Fi" ? $", {j.LinkText}" : "");
         DirectionGlyph = send ? "" : "";
         CurrentFile = j.Status is TransferStatus.Transferring or TransferStatus.Paused ? j.CurrentFile : "";
 
@@ -77,7 +77,7 @@ public sealed partial class TransferItemViewModel : ObservableObject
             TransferStatus.WaitingForAccept => send ? $"Waiting for {j.PeerName} to accept" : "Waiting for you to accept",
             TransferStatus.Transferring => "Transferring",
             TransferStatus.Paused => "Paused",
-            TransferStatus.Completed => (j.Elapsed.TotalSeconds >= 1 ? $"Completed in {Fmt.Duration(j.Elapsed)}" : "Completed") + (j.Note != null ? ". " + j.Note : ""),
+            TransferStatus.Completed => (j.Elapsed.TotalSeconds >= 1 ? $"Completed in {Fmt.Duration(j.Elapsed)}" : "Completed") + (j.Note != null ? ". " + j.Note : j.AcceptedAlways ? ". Accepted without a question, as you chose for this device" : ""),
             TransferStatus.Failed => "Failed" + (j.Error != null ? " - " + j.Error : ""),
             TransferStatus.Cancelled => "Cancelled" + (j.Error != null ? " - " + j.Error : ""),
             TransferStatus.Declined => "Declined" + (j.Error != null ? " - " + j.Error : ""),
@@ -87,7 +87,7 @@ public sealed partial class TransferItemViewModel : ObservableObject
 
         // The code that must match on both screens (shown while the receiver is deciding).
         PairingText = send && j.Status == TransferStatus.WaitingForAccept && j.PairingCode != null
-            ? $"Confirmation code {j.PairingCode} - it must match the code on {j.PeerName}" : "";
+            ? $"Confirmation code {j.PairingCode} - it must match the code on {j.PeerName}" + (j.HasOldCode ? ". Update AirBridge there: the code of its version is easier to imitate" : "") : "";
         if (send && j.Status == TransferStatus.WaitingForAccept && j.Kind == PeerKind.Browser) StatusText = $"Ready on the page: tap Download on {j.PeerName}";
 
         // SHA-256 badge
@@ -124,6 +124,10 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
     /// <summary>The two latest, for the quick panel.</summary>
     public ObservableCollection<TransferItemViewModel> Recent { get; } = new();
 
+    /// <summary>What is going on right now, for the top of the Transfer Hub.</summary>
+    public ObservableCollection<TransferItemViewModel> Running { get; } = new();
+    [ObservableProperty] private bool _hasRunning;
+
     [ObservableProperty] private bool _hasItems;
     [ObservableProperty] private string _totalSpeedText = "0.0 MB/s";
     [ObservableProperty] private string _peakText = "";
@@ -142,11 +146,24 @@ public sealed partial class ActiveTransfersViewModel : ObservableObject
     {
         if (Items.Any(i => i.Job == job)) return;
         Items.Insert(0, new TransferItemViewModel(job, _ui));
-        job.Updated += j => { if (j.IsActive && !_sampling) _ui.Post(StartSampling); };
+        bool active = job.IsActive;
+        job.Updated += j =>
+        {
+            if (j.IsActive && !_sampling) _ui.Post(StartSampling);
+            if (j.IsActive != active) { active = j.IsActive; _ui.Post(SyncRunning); }
+        };
         StartSampling();
+        SyncRunning();
         SyncRecent();
         HasItems = true;
         NewTransfer?.Invoke();
+    }
+
+    private void SyncRunning()
+    {
+        foreach (var gone in Running.Where(r => !r.Job.IsActive || !Items.Contains(r)).ToList()) Running.Remove(gone);
+        foreach (var i in Items.Where(i => i.Job.IsActive && !Running.Contains(i))) Running.Insert(0, i);
+        HasRunning = Running.Count > 0;
     }
 
     private void SyncRecent()

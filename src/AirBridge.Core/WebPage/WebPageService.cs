@@ -44,7 +44,9 @@ public sealed class WebPageService : IAsyncDisposable, IUploadHost
 
     public bool IsOpen => _cts is { IsCancellationRequested: false };
     /// <summary>What the QR code contains. Empty while the page is closed.</summary>
-    public string Address => IsOpen && (_only ?? LocalNet.ForPhones()) is { } a ? $"http://{a}:{_port}/{_token}/" : "";
+    public string Address => IsOpen && (_only ?? LocalNet.ForPhones()) is { } a ? AddressAt(a) : "";
+    /// <summary>The same page, for a phone that is in one particular network of this PC.</summary>
+    public string AddressAt(IPAddress a) => IsOpen ? $"http://{a}:{_port}/{_token}/" : "";
 
     public WebPageService(SettingsStore settings, AuditDatabase audit, DeviceIdentity self, FileTransferService transfer)
     {

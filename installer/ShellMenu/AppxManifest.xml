@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Identity-only ("sparse") package. It contains no program files; it only tells Windows 11 that the DLL in the install folder may add
-     an entry to the new right-click menu. __VERSION__ and __ARCH__ are filled in by Build-ShellMenu.ps1. -->
+     an entry to the new right-click menu and that AirBridge.exe takes part in the Share window. __VERSION__ and __ARCH__ are filled in by Build-ShellMenu.ps1. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -13,7 +13,7 @@
 
   <Identity Name="AirBridgeLAN.ShellMenu" Publisher="CN=AirBridge LAN (self-signed)" Version="__VERSION__" ProcessorArchitecture="__ARCH__" />
   <Properties>
-    <DisplayName>AirBridge LAN right-click menu</DisplayName>
+    <DisplayName>AirBridge LAN (right-click menu and Share)</DisplayName>
     <PublisherDisplayName>AirBridge LAN</PublisherDisplayName>
     <Logo>Assets\Logo50.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
@@ -32,6 +32,15 @@
       <uap:VisualElements DisplayName="AirBridge LAN" Description="Send files to a nearby device" BackgroundColor="transparent"
                           Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" AppListEntry="none" />
       <Extensions>
+        <!-- "Share" in Explorer, Photos, Edge and other programs: AirBridge appears in the list of apps -->
+        <uap:Extension Category="windows.shareTarget">
+          <uap:ShareTarget Description="Send to a nearby device">
+            <uap:SupportedFileTypes><uap:SupportsAnyFileType /></uap:SupportedFileTypes>
+            <uap:DataFormat>StorageItems</uap:DataFormat>
+            <uap:DataFormat>WebLink</uap:DataFormat>
+            <uap:DataFormat>Text</uap:DataFormat>
+          </uap:ShareTarget>
+        </uap:Extension>
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*"><desktop5:Verb Id="AirBridgeSendFile" Clsid="6E1D9A52-3B7C-4C0E-9F4A-5D2C81B7E6A3" /></desktop5:ItemType>

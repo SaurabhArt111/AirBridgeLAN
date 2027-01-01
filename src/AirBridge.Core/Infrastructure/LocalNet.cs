@@ -65,6 +65,13 @@ public static class LocalNet
     public static IPAddress? ForPhones() => Addresses().Where(a => !IPv4Util.IsLinkLocal(a.Address))
         .OrderByDescending(a => a.HasGateway).ThenByDescending(a => a.IsWireless).Select(a => a.Address).FirstOrDefault() ?? Addresses().Select(a => a.Address).FirstOrDefault();
 
+    /// <summary>The address of this PC in the Wi-Fi it opened itself, looked up right now.</summary>
+    public static IPAddress? OwnWifi()
+    {
+        lock (Lock) _until = 0;
+        return Addresses().FirstOrDefault(a => a.Nic.Description.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase) && !IPv4Util.IsLinkLocal(a.Address))?.Address;
+    }
+
     /// <summary>All other addresses of the small networks around this PC (at most 254 per adapter), for networks that swallow broadcasts.</summary>
     public static IEnumerable<IPAddress> Neighbours(LocalAddress a)
     {

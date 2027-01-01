@@ -56,6 +56,8 @@ public sealed class AppSettings
 
     public bool QuickShareEnabled { get; set; } = true;
     public int QuickSharePort { get; set; } = 45610;
+    /// <summary>Quick Share over Bluetooth and a direct Wi-Fi link, for phones that are not in the same network.</summary>
+    public bool NearbyEnabled { get; set; } = true;
     public int PagePort { get; set; } = 45612;
 
     // ---- receiving

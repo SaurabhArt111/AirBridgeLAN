@@ -29,12 +29,15 @@ public static class Outbox
     public static string NewPicture() => NewFile("Screenshot", ".png");
 
     /// <summary>Called at start: what was pasted yesterday is not kept.</summary>
-    public static void Clean()
+    public static void Clean(IEnumerable<string> folders) { foreach (var f in folders) Clean(f); }
+
+    private static void Clean(string folder)
     {
         try
         {
-            foreach (var f in new DirectoryInfo(AppPaths.OutboxDir).EnumerateFiles())
-                if (f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1)) f.Delete();
+            if (!Directory.Exists(folder)) return;
+            foreach (var f in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+                if (f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1)) { if (f is DirectoryInfo d) d.Delete(recursive: true); else f.Delete(); }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

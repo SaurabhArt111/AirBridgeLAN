@@ -211,7 +211,18 @@ internal sealed class SendSession
         var ack = await ctl.ReceiveAsync(TimeSpan.FromSeconds(10), ct, Proto.MaxPreAuthBytes).ConfigureAwait(false);
         if (ack.T != "hello_ack" || string.IsNullOrEmpty(ack.Nonce)) throw new InvalidDataException("Unexpected reply from the other PC.");
         _caps = ack.Caps;
-        _job.PairingCode = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, serverFp, nonce, ack.Nonce));
+        string theirs = ack.Nonce;
+        if (_caps >= 2)
+        {
+            if (ack.Commit is not { Length: 64 }) throw new InvalidDataException("Unexpected reply from the other PC.");
+            string mine = PairingCode.NewNonce();
+            await ctl.SendAsync(new Msg { T = "reveal", Nonce = mine }, ct).ConfigureAwait(false);
+            var reveal = await ctl.ReceiveAsync(TimeSpan.FromSeconds(10), ct, Proto.MaxPreAuthBytes).ConfigureAwait(false);
+            if (reveal.T != "reveal" || reveal.Nonce == null || PairingCode.Commit(reveal.Nonce) != ack.Commit) throw new AuthenticationException("The other PC changed its number during the check. Nothing was sent.");
+            nonce += mine; theirs += reveal.Nonce;
+        }
+        _job.HasOldCode = _caps < 2;
+        _job.PairingCode = PairingCode.Format(PairingCode.Compute(_svc.Cert.Fingerprint, serverFp, nonce, theirs));
         return (ctl, tcp, serverFp);
     }
 

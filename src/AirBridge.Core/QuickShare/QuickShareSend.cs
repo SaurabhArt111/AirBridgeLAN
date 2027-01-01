@@ -7,7 +7,7 @@ namespace AirBridge.Core.QuickShare;
 /// <summary>One outgoing transfer to an Android phone.</summary>
 internal sealed class QuickShareSend
 {
-    private const int ChunkSize = 512 * 1024;
+    private const int ChunkSize = 512 * 1024, SlowChunkSize = 32 * 1024;
     private readonly QuickShareService _svc;
     private readonly PeerEndpoint _peer;
     private readonly IReadOnlyList<string> _paths;
@@ -21,7 +21,7 @@ internal sealed class QuickShareSend
     public QuickShareSend(QuickShareService svc, PeerEndpoint peer, IReadOnlyList<string> paths, string? text)
     {
         _svc = svc; _peer = peer; _paths = paths; _text = text;
-        _job = new TransferJob { Direction = TransferDirection.Send, Kind = PeerKind.QuickShare, PeerName = peer.Name, PeerAddress = peer.Address.ToString(), PeerDeviceId = peer.DeviceId };
+        _job = new TransferJob { Direction = TransferDirection.Send, Kind = PeerKind.QuickShare, PeerName = peer.Name, PeerAddress = peer.Mac != null ? "Bluetooth" : peer.Address.ToString(), PeerDeviceId = peer.DeviceId };
         _job.PauseHook = () => { _gate.Pause(); _job.SetStatus(TransferStatus.Paused); return Task.CompletedTask; };
         _job.ResumeHook = () =>
         {
@@ -49,11 +49,12 @@ internal sealed class QuickShareSend
         _job.ResetForRetry();
         var ct = _cts.Token;
         SecureChannel? channel = null; PayloadReader? reader = null;
+        _joined = null;
         using var alive = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
             _job.SetStatus(TransferStatus.Preparing);
-            _job.LinkText = LocalNet.LinkTowards(_peer.Address);
+            _job.LinkText = Bluetooth ? "Bluetooth" : LocalNet.LinkTowards(_peer.Address);
             byte[]? text = _text != null ? Encoding.UTF8.GetBytes(_text) : null;
             if (text != null) _job.SetManifest(new() { new FileProgress { Path = "Text", Size = text.Length } }, text.Length, "Text");
             else
@@ -66,24 +67,21 @@ internal sealed class QuickShareSend
 
             // ---- connect
             _job.SetStatus(TransferStatus.Connecting);
-            var tcp = new TcpClient(AddressFamily.InterNetwork);
-            channel = null;
             try
             {
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                limit.CancelAfter(TimeSpan.FromSeconds(15));
-                await tcp.ConnectAsync(_peer.Address, _peer.Port, limit.Token).ConfigureAwait(false);
-                channel = new SecureChannel(tcp);
-                await channel.SendRawAsync(Frames.Request(_svc.EndpointId, _svc.Name, _svc.EndpointInfo), limit.Token).ConfigureAwait(false);
+                limit.CancelAfter(TimeSpan.FromSeconds(Bluetooth ? 25 : 15));
+                channel = await ConnectAsync(limit.Token).ConfigureAwait(false);
+                await channel.SendRawAsync(Frames.Request(_svc.EndpointId, _svc.Name, _svc.EndpointInfo, Bluetooth), limit.Token).ConfigureAwait(false);
                 await channel.HandshakeAsClientAsync(limit.Token).ConfigureAwait(false);
                 await channel.SendRawAsync(Frames.Connected(), limit.Token).ConfigureAwait(false);
                 var response = PbMessage.Parse(await channel.ReceiveHandshakeAsync(limit.Token).ConfigureAwait(false)).Message(2);
                 if (response?.Int(1) != Frames.ConnectionResponse || response.Message(3) is { } a && a.Int(3) == 2) throw new Declined($"{_peer.Name} refused the connection.");
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new IOException($"{_peer.Name} does not answer. Keep its Quick Share screen open."); }
-            finally { if (channel == null) tcp.Dispose(); }
 
             reader = new PayloadReader(channel);
+            if (Bluetooth) reader.Offered = u => { if (u.Int(1) == Upgrade.PathAvailable && u.Message(2) is { } path) _ = SpeedUpAsync(channel, path, ct); };
             _ = reader.KeepAliveAsync(alive.Token);
             _job.PairingCode = channel.Pin;
             await reader.SendAsync(Frames.PairedKey(), ct).ConfigureAwait(false);
@@ -152,8 +150,71 @@ internal sealed class QuickShareSend
         {
             alive.Cancel();
             channel?.Dispose();
+            Interlocked.Exchange(ref _joined, null)?.Dispose();
             _svc.Transfer.LogJob(_job);
             Interlocked.Exchange(ref _running, 0);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------ without a common network
+
+    private bool Bluetooth => _peer.Mac != null;
+    private IDisposable? _joined;
+
+    private async Task<SecureChannel> ConnectAsync(CancellationToken ct)
+    {
+        if (Bluetooth)
+        {
+            if (_svc.Radio is not { } radio) throw new IOException("Bluetooth is not available on this PC.");
+            Stream s;
+            try { s = await radio.ConnectAsync(_peer.Mac!, ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { throw new IOException($"{_peer.Name} cannot be reached over Bluetooth. Keep its Quick Share screen open and hold it close to this PC."); }
+            return new SecureChannel(s, s, slow: true);
+        }
+        var tcp = new TcpClient(AddressFamily.InterNetwork);
+        try { await tcp.ConnectAsync(_peer.Address, _peer.Port, ct).ConfigureAwait(false); return new SecureChannel(tcp); }
+        catch { tcp.Dispose(); throw; }
+    }
+
+    /// <summary>The phone opened a Wi-Fi of its own for this transfer: go there. If that fails everything stays on Bluetooth.</summary>
+    private async Task SpeedUpAsync(SecureChannel channel, PbMessage path, CancellationToken ct)
+    {
+        int medium = (int)path.Int(1);
+        TcpClient? tcp = null; IDisposable? joined = null;
+        try
+        {
+            if (medium != Upgrade.Hotspot || path.Message(2) is not { } wifi || !System.Net.IPAddress.TryParse(wifi.Text(4), out var address) || !IPv4Util.IsPrivate(address) || wifi.Int(3) is < 1 or > 65535)
+                throw new IOException("It offered a way this PC does not know.");
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(40));
+            joined = await _svc.Radio!.JoinAsync(wifi.Text(1), wifi.Text(2), limit.Token).ConfigureAwait(false);
+            tcp = await DialAsync(address, (int)wifi.Int(3), limit.Token).ConfigureAwait(false);
+            var fresh = new SecureChannel(tcp);
+            await fresh.SendRawAsync(Upgrade.Introduce(_svc.EndpointId), limit.Token).ConfigureAwait(false);
+            if (path.Int(9) == 1 && Upgrade.Of(PbMessage.Parse(await fresh.ReceiveHandshakeAsync(limit.Token).ConfigureAwait(false)))?.Int(1) != Upgrade.IntroductionAck) throw new IOException("Unexpected answer.");
+            channel.Switched += () => { _job.LinkText = "Direct Wi-Fi"; _job.Raise(); };
+            _joined = joined; joined = null;
+            var (s, owner) = fresh.Release(); tcp = null;
+            await channel.SwitchToAsync(s, owner, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            tcp?.Dispose(); joined?.Dispose();
+            if (ct.IsCancellationRequested) return;
+            _svc.Transfer.Audit.Log(new AuditEntry { Category = AuditCategory.Transfer, Action = "StaysOnBluetooth", Status = "Warning", PeerName = _peer.Name, Summary = $"The transfer to {_peer.Name} stays on Bluetooth: {ex.Message}" });
+            try { await channel.SendAsync(Upgrade.Failed(medium), ct).ConfigureAwait(false); } catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or SocketException) { }
+        }
+    }
+
+    /// <summary>Right after joining a Wi-Fi the address of this PC may still be missing.</summary>
+    private static async Task<TcpClient> DialAsync(System.Net.IPAddress address, int port, CancellationToken ct)
+    {
+        while (true)
+        {
+            var tcp = new TcpClient(AddressFamily.InterNetwork);
+            try { await tcp.ConnectAsync(address, port, ct).ConfigureAwait(false); return tcp; }
+            catch (SocketException) when (!ct.IsCancellationRequested) { tcp.Dispose(); await Task.Delay(500, ct).ConfigureAwait(false); }
+            catch { tcp.Dispose(); throw; }
         }
     }
 
@@ -201,7 +262,7 @@ internal sealed class QuickShareSend
             for (long at = 0; at < f.Size;)
             {
                 await _gate.WaitAsync(ct).ConfigureAwait(false);
-                int n = await file.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, f.Size - at)), ct).ConfigureAwait(false);
+                int n = await file.ReadAsync(buf.AsMemory(0, (int)Math.Min(channel.IsSlow ? SlowChunkSize : buf.Length, f.Size - at)), ct).ConfigureAwait(false);
                 if (n == 0) throw new InvalidDataException($"{f.Path} became shorter while it was being sent.");
                 hash.AppendData(buf, 0, n);
                 await channel.SendAsync(Frames.Payload(ids[i], Frames.FilePayload, f.Size, at, buf.AsSpan(0, n), last: false, name), ct).ConfigureAwait(false);

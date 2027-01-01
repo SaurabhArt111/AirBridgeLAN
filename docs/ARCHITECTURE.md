@@ -62,6 +62,7 @@ Every 2 s, on **each** connected IPv4 adapter, a JSON announcement (magic `ABLAN
 * Resume: the `accept` message carries the bitmaps of chunks the receiver already has; the sender skips those.
 * Extensions of 1.4 (both sides send `caps: 1` in `hello` / `hello_ack`; otherwise the old behaviour is used): `wait` while a big folder is read, `files` for lists in parts of 5,000, `skip` for a file that cannot be read, and `accept.skip` for names the receiver cannot store. Skipped files do not fail the transfer; both sides list them.
 * Pairing code: `SHA-256(sorted(fingerprintA, fingerprintB) | senderNonce | receiverNonce) mod 10^6`, shown on both PCs. An active man in the middle would produce different codes on the two sides.
+* Since 1.5 (`caps: 2`) each nonce has two halves. The receiver sends the hash of its second half in `hello_ack`; then the sender reveals its own, then the receiver, and the sender checks the hash. Without this, somebody in the middle, who sees one side's nonce before choosing his own, could search for one that gives the same six digits: a million tries, less than a second. With it he has one guess in a million. If the other side does not offer `caps: 2`, the old code is used and both screens say so.
 
 ## Phones: LocalSend protocol v2 (TCP and UDP, default 53317)
 
@@ -83,6 +84,17 @@ Own implementation from the public protocol description and Google's published `
 * Files must have been announced, arrive in order and match their size exactly. Messages are limited to 5 MB, connections to 8, the handshake to 15 s.
 * While a window is visible, `NearbyBeacon` sends the Bluetooth advertisement that makes phones appear on the network.
 
+### Without a common network (`Nearby.cs`, `NearbyRadio.cs`)
+
+From Google's `nearby` repository (Apache 2.0), formats only. `INearbyRadio` separates the protocol (Core, tested) from the Windows APIs (App).
+
+* **Being found**: service data of `FEF3` in two forms: the long one (device name, endpoint id, Bluetooth address) as an extended advertisement if the adapter can, and a 17-byte header (Bloom filter and hash) on a connectable GATT service whose first characteristic holds the long form. Runs while Transfer Mode is on; the adapter does it without the processor.
+* **Finding**: only while a window is visible. Long forms are listed; short ones are read once over GATT. `FE2C` with `FC 12 8E` means that a phone has its share sheet open.
+* **Transfer**: RFCOMM, UUID `a82efa21-ae5c-3dde-9bbc-f16da7b16c5a`, the same messages and encryption as over the network. Nothing is paired.
+* **Change to Wi-Fi** for more than 1 MB: the receiving side offers `WIFI_LAN` if the phone names an address in one of our networks, otherwise `WIFI_HOTSPOT` with a Wi-Fi Direct group owner that ordinary clients can join. The phone connects to the ordinary Quick Share port and says which transfer it belongs to; the connection is only accepted for a transfer that waits for one. Then `LAST_WRITE` / `SAFE_TO_CLOSE` in both directions empty the old connection before anything is sent on the new one, because keys and message numbers continue. Any failure leaves the transfer on Bluetooth.
+* **Sending** to a phone: the phone opens the Wi-Fi. AirBridge joins it (`WiFiAdapter`), accepts only private addresses, and afterwards leaves it, deletes its profile and reconnects to the previous network. Windows may ask for the location permission, because Wi-Fi names reveal places.
+* The direct link behind the QR code is the same group owner, held open until the page is turned off.
+
 ## Phones without an app (TCP, default 45612)
 
 `WebPageService` serves one page over plain HTTP, only after a click and until Transfer Mode stops. The path contains a 128-bit random token; the `Host` header must match (against DNS rebinding); the page has a strict Content Security Policy and `no-store`. Uploads use the same receive session, limits and accept question as LocalSend. Files for the phone are offered on the page for 10 minutes; several files are streamed as a zip, and an aborted one is visibly incomplete to the browser.
@@ -100,6 +112,10 @@ Relative paths are validated by `SafePath.Resolve`: no `..`, absolute or drive p
 `PowerSaver` knows whether the window or the quick panel is visible and whether a transfer runs. Hidden and idle: countdown, graph and radar stop, the process gets EcoQoS (`SetProcessInformation`, execution speed), and after 8 s the working set is trimmed. Files from the right-click menu are reported by a `FileSystemWatcher`. The quick panel, the drop window and, when started with `--tray`, the pages are built when first used.
 
 A remembered device is a row in `peers` with `trusted = 1`. Announcements are not authenticated and can never change such a row; only `AuditDatabase.Trust`, after the person ticked the box, can.
+
+## Share window (Windows 11)
+
+The identity package of the right-click menu also declares `windows.shareTarget`. Windows then starts a second `AirBridge.exe` with that identity. `ShareTarget` copies what lives in private folders to the outbox, writes paths (`*.txt`) or text (`*.say`) to the same inbox the right-click menu uses, and ends. If AirBridge is not running it is started through Explorer, so that the main process never has the package identity.
 
 ## UI notes
 

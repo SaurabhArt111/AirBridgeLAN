@@ -58,6 +58,10 @@ public sealed class TransferJob
     public int Scanned { get; internal set; }
     /// <summary>Six-digit code both PCs show; the receiver's person confirms they match.</summary>
     public string? PairingCode { get; set; }
+    /// <summary>The other PC runs AirBridge 1.4 or older, whose code somebody in the middle could imitate with some effort.</summary>
+    public bool HasOldCode { get; internal set; }
+    /// <summary>Received without a question, because the person chose "Always accept" for this device earlier.</summary>
+    public bool AcceptedAlways { get; internal set; }
 
     public long TotalBytes { get; private set; }
     public long TransferredBytes => Interlocked.Read(ref _bytes);

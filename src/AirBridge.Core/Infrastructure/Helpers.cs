@@ -69,6 +69,14 @@ public static class IPv4Util
         return n;
     }
 
+    /// <summary>10.x, 172.16-31.x and 192.168.x: networks that exist only around this PC.</summary>
+    public static bool IsPrivate(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || b[0] == 172 && b[1] is >= 16 and < 32 || b[0] == 192 && b[1] == 168;
+    }
+
     public static bool IsLinkLocal(IPAddress ip)
     {
         var b = ip.GetAddressBytes();

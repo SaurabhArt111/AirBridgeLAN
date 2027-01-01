@@ -55,7 +55,7 @@
                 <StackPanel Spacing="12">
                     <TextBlock Text="Quick access and background" Style="{StaticResource SectionTitleStyle}" />
                     <StackPanel Spacing="6">
-                        <TextBlock Text="&quot;Send with AirBridge&quot; in the right-click menu of files and folders" TextWrapping="Wrap" />
+                        <TextBlock Text="&quot;Send with AirBridge&quot; in the right-click menu of files and folders, and AirBridge in the Share window (Windows 11)" TextWrapping="Wrap" />
                         <TextBlock Text="{x:Bind ViewModel.MenuStatus, Mode=OneWay}" Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Content="Add to menu" Command="{x:Bind ViewModel.InstallMenuCommand}" IsEnabled="{x:Bind ViewModel.IntegrationReady, Mode=OneWay}"
@@ -115,6 +115,8 @@
                     <TextBlock Text="Phones, tablets and Macs" Style="{StaticResource SectionTitleStyle}" />
                     <ToggleSwitch Header="Quick Share: exchange files with Android phones, no app needed" IsOn="{x:Bind ViewModel.QuickShareEnabled, Mode=TwoWay}"
                                   OnContent="On - only while Transfer Mode is active, encrypted, and you accept every transfer" OffContent="Off" />
+                    <ToggleSwitch Header="Quick Share without a common Wi-Fi" IsOn="{x:Bind ViewModel.NearbyEnabled, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.QuickShareEnabled, Mode=OneWay}"
+                                  OnContent="On - phones find this PC over Bluetooth; files then move over a direct Wi-Fi link" OffContent="Off - only phones in the same network" />
                     <ToggleSwitch Header="LocalSend: exchange files with devices that have this free app" IsOn="{x:Bind ViewModel.PhonesEnabled, Mode=TwoWay}"
                                   OnContent="On - only while Transfer Mode is active, encrypted, and you accept every transfer" OffContent="Off" />
                     <StackPanel Orientation="Horizontal" Spacing="12">
