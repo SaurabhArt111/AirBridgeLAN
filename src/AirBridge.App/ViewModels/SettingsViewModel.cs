@@ -48,9 +48,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _phonesPin = "";
     [ObservableProperty] private bool _quickShareEnabled;
     [ObservableProperty] private bool _nearbyEnabled;
+    /// <summary>0 = ask, 1 = turn on, 2 = leave it off.</summary>
+    [ObservableProperty] private int _bluetoothIndex;
     [ObservableProperty] private double _quickSharePort;
     [ObservableProperty] private double _pagePort;
     [ObservableProperty] private bool _notifications;
+
+    public string VersionText { get; } = $"Version {typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3)}";
 
     /// <summary>Devices that may send without asking.</summary>
     public ObservableCollection<PeerRecord> Remembered { get; } = new();
@@ -103,7 +107,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         ChunkSizeMiB = s.ChunkSizeMiB;
         ForceTransferSubnet = s.ForceTransferSubnet;
         PhonesEnabled = s.PhonesEnabled; PhonesPort = s.PhonesPort; PhonesPin = s.PhonesPin;
-        QuickShareEnabled = s.QuickShareEnabled; NearbyEnabled = s.NearbyEnabled; QuickSharePort = s.QuickSharePort; PagePort = s.PagePort; Notifications = s.Notifications;
+        QuickShareEnabled = s.QuickShareEnabled; NearbyEnabled = s.NearbyEnabled; ShowBluetoothChoice(); QuickSharePort = s.QuickSharePort; PagePort = s.PagePort; Notifications = s.Notifications;
         ReceiveFromIndex = s.ReceiveFrom switch { "Trusted" => 1, "Nobody" => 2, _ => 0 };
         SortReceived = s.SortReceived; MarkReceived = s.MarkReceived; Hotkey = s.Hotkey;
     }
@@ -120,6 +124,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnPhonesPortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
     partial void OnQuickShareEnabledChanged(bool value) { ShowRestartHint = _shell.IsActive; Persist(); }
     partial void OnNearbyEnabledChanged(bool value) { if (_loading) return; Persist(); AppServices.QuickShare.ApplySettings(); PowerSaver.Update(); }
+    partial void OnBluetoothIndexChanged(int value) => Persist();
+    /// <summary>The choice can also be made in the question itself.</summary>
+    public void ShowBluetoothChoice() => BluetoothIndex = _store.Current.BluetoothAtStart switch { "On" => 1, "Off" => 2, _ => 0 };
     partial void OnQuickSharePortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
     partial void OnPagePortChanged(double value) { ShowRestartHint = _shell.IsActive; Persist(); }
     partial void OnNotificationsChanged(bool value) => Persist();
@@ -182,7 +189,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.ChunkSizeMiB = SafeInt(ChunkSizeMiB, s.ChunkSizeMiB);
         s.ForceTransferSubnet = ForceTransferSubnet;
         s.PhonesEnabled = PhonesEnabled; s.PhonesPort = SafeInt(PhonesPort, s.PhonesPort); s.PhonesPin = PhonesPin;
-        s.QuickShareEnabled = QuickShareEnabled; s.NearbyEnabled = NearbyEnabled; s.QuickSharePort = SafeInt(QuickSharePort, s.QuickSharePort); s.PagePort = SafeInt(PagePort, s.PagePort); s.Notifications = Notifications;
+        s.QuickShareEnabled = QuickShareEnabled; s.NearbyEnabled = NearbyEnabled; s.BluetoothAtStart = BluetoothIndex switch { 1 => "On", 2 => "Off", _ => "Ask" }; s.QuickSharePort = SafeInt(QuickSharePort, s.QuickSharePort); s.PagePort = SafeInt(PagePort, s.PagePort); s.Notifications = Notifications;
         s.ReceiveFrom = ReceiveFromIndex switch { 0 => "Everyone", 1 => "Trusted", 2 => "Nobody", _ => s.ReceiveFrom };      // -1 while the control loads: must never open up
         s.SortReceived = SortReceived; s.MarkReceived = MarkReceived; s.Hotkey = Hotkey;
         _store.Save();

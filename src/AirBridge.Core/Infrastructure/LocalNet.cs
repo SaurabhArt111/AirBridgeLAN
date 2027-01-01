@@ -52,6 +52,7 @@ public static class LocalNet
     /// <summary>The adapter that Windows uses to reach a device, e.g. "1 Gbps Ethernet". Empty if unknown.</summary>
     public static string LinkTowards(IPAddress remote)
     {
+        if (Wire.SourcesFor(remote) is [var source, ..] && LinkInfo.FindByLocalAddress(source) is { } own) return LinkInfo.Describe(own);
         try
         {
             using var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);

@@ -107,7 +107,20 @@
             <Border Style="{StaticResource CardStyle}" Padding="24">
                 <StackPanel Spacing="18" HorizontalAlignment="Stretch">
 
-                    <ctl:RadarView x:Name="Radar" HorizontalAlignment="Center" IsActive="{x:Bind ViewModel.Shell.IsActive, Mode=OneWay}" Peers="{x:Bind ViewModel.Peers}" />
+                    <Grid Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.IsActive), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
+                            <FontIcon Glyph="&#xE7F8;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.ThisPc}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <FontIcon Glyph="{x:Bind ViewModel.Shell.LinkGlyph, Mode=OneWay}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="{x:Bind ViewModel.Shell.LinkBadge, Mode=OneWay}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ctl:RadarView x:Name="Radar" HorizontalAlignment="Center" IsActive="{x:Bind ViewModel.Shell.IsActive, Mode=OneWay}" Peers="{x:Bind ViewModel.Others}" Favorites="{x:Bind ViewModel.Favorites}" />
+                    <Button Content="{x:Bind ViewModel.AllDevicesText, Mode=OneWay}" HorizontalAlignment="Center" MinWidth="180" CornerRadius="16" Click="AllDevices_Click"
+                            Visibility="{x:Bind svc:Fn.Vis(ViewModel.Shell.IsActive), Mode=OneWay}" />
 
                     <!-- Off -->
                     <StackPanel Spacing="10" HorizontalAlignment="Center"

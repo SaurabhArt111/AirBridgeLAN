@@ -15,6 +15,13 @@ public sealed partial class SettingsPage : Page
         Loaded += async (_, _) => { ViewModel.LoadRemembered(); await ViewModel.LoadIntegrationAsync(); };
     }
 
+    private void Tabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (About == null) return;                                   // still being built
+        void Show(UIElement panel, SelectorBarItem tab) => panel.Visibility = sender.SelectedItem == tab ? Visibility.Visible : Visibility.Collapsed;
+        Show(General, GeneralTab); Show(Faq, FaqTab); Show(News, NewsTab); Show(About, AboutTab);
+    }
+
     private void Forget_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is PeerRecord device) ViewModel.Forget(device);

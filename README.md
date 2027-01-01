@@ -9,6 +9,20 @@ Fast, encrypted file transfer between Windows PCs over an Ethernet or USB4 cable
 * **Quick ways to send**: right-click menu, Windows Share, quick panel (Ctrl+Alt+B), drop window, Ctrl+V for files, screenshots, links and text, favorite device.
 * **Activity log**: encrypted, searchable, export to CSV/JSON.
 
+## New in 1.6
+
+**Two PCs on a cable: found, and now also reached.** Without a router, both PCs give themselves addresses from 169.254.x.x, and so does every other adapter that has no router (virtual machines, VPNs, a second cable). Announcements went out on all of them, so the PC was found, but Windows opened the connection on the adapter of its choice. AirBridge now connects through the adapter that leads to the other PC. This also concerns USB-C network adapters.
+
+**If a PC lets no connection in, it is asked to connect back.** Its firewall or antivirus keeps connections out, not in. One of the two PCs has to accept connections; both need 1.6.
+
+**Transfer Hub**: up to five favorites around this PC, everybody else outside, and a list of all devices. Favorites keep their place while they are away.
+
+**Right-click menu (Windows 11)**: "Send with AirBridge" opens a list of the devices. A chosen device that is not here yet gets the files as soon as it appears. It always has to accept.
+
+**Bluetooth**: AirBridge asks whether to turn it on when Transfer Mode starts, and turns it off again afterwards, unless it was on before or something is connected.
+
+**Also**: FAQ, What's new and About in Settings; the icon in the Share window; the website and the portfolio page are the same page with the same download.
+
 ## New in 1.5
 
 **Android phones without a common Wi-Fi**
@@ -27,7 +41,7 @@ Fast, encrypted file transfer between Windows PCs over an Ethernet or USB4 cable
 
 **Fixed**: a maximized window became small again when a dialog opened; a "Ctrl+V" label floated over the window; "Stop & Revert" was offered although nothing had been changed. If the other device accepts by itself (LocalSend's "Quick Save"), or this PC does because you chose "Always accept", the transfer now says so.
 
-1.0 to 1.5 can send to each other. The safer code needs **1.5 on both PCs**. **Upgrading from 1.0 / 1.1:** install over it, then use Settings > Data and help > **Import** once.
+1.0 to 1.6 can send to each other. Connecting back needs **1.6 on both PCs**, the safer code 1.5. **Upgrading from 1.0 / 1.1:** install over it, then use Settings > Data and help > **Import** once.
 
 ### Which cable?
 
@@ -45,13 +59,17 @@ Fast, encrypted file transfer between Windows PCs over an Ethernet or USB4 cable
 * **Microsoft's Nearby Sharing.** It only connects Windows PCs with each other, and AirBridge on both PCs does that faster.
 * Account-based sharing of phone makers.
 
-> ## Verification status of 1.5: read this first
+> ## Verification status of 1.6: read this first
 >
 > | Area | Status |
 > |---|---|
 > | Quick Share without a common network: messages, change from Bluetooth to Wi-Fi, cancelling at any moment, falling back | **Tested** with stand-ins for the radios, and against a second implementation written separately from Google's published source. **Not tried with an actual phone, Bluetooth adapter or Wi-Fi card yet.** See tests 6c to 6f. |
 > | Bluetooth, Wi-Fi Direct and Share code of the app | Checked against the published signatures of the Windows API. **Has not run on Windows yet.** |
-> | Confirmation code | **Tested** 1.5 with 1.5, 1.4 and 1.3 in both directions. |
+> | Cable without router, second adapter with 169.254.x.x | **Reproduced and tested** between two separate network environments (Linux) that were set to choose the adapter like Windows does: 1.5 finds the PC and fails, 1.6 transfers. **Not tried with the USB-C adapter yet.** |
+> | Connecting back | **Tested** with a firewall that lets nothing in on one side, on both sides, and with an older version on the other side. |
+> | Right-click list | The DLL was run under Wine: list, icons, hand-over. **Not seen in Explorer yet.** |
+> | Bluetooth on and off, new Transfer Hub, tabs | Checked against the published signatures. **Have not run on Windows yet.** |
+> | Compatibility | **Tested** 1.6 with 1.6, 1.5, 1.4 and 1.3 in both directions. |
 > | Finding PCs, transfer engine, huge folders, LocalSend, page for iPhones | All earlier tests repeated. |
 > | Windows user interface | C# and all bindings type-checked. **The changed screens have not been seen on Windows yet.** |
 > | Installer script, PowerShell | Compiled with Inno Setup; scripts parsed. |
@@ -68,7 +86,6 @@ Then double-click **`Publish-AirBridge.bat`** (add `arm64` for ARM PCs). Result:
 dist\AirBridgeLAN-Setup-x64.exe     the installer: copy this one file to the other PC
 dist\AirBridgeLAN-x64.zip           the same as a plain folder
 dist\SHA256SUMS-x64.txt             checksums
-website\download\                   the installer again, ready to upload with the website
 ```
 
 By hand: `dotnet restore`, then `dotnet build -c Debug -p:Platform=x64`. Package versions are in the two `.csproj` files. Restoring reports packages with known vulnerabilities.
@@ -88,7 +105,7 @@ Publish-AirBridge.bat
 
 ## Website
 
-`website/` is a static site without external requests: `index.html` and an icon. It uses the fonts of Windows. Upload the whole folder to any web space after running `Publish-AirBridge.bat`; the download button and the checksum then work by themselves.
+`website/` is the same page as `airBridge/` in the portfolio: static, no external requests, fonts of Windows. Both offer `AirBridgeLAN-Setup-x64.exe` from the GitHub release `setup.exe`. For a new version, replace the file in that release; the pages do not have to change.
 
 ## What it changes on a PC
 
@@ -128,9 +145,12 @@ Record the baseline first: `Get-NetIPConfiguration`, `Get-NetConnectionProfile`,
 
 | # | Test | Expected |
 |---|---|---|
-| 1 | Install 1.5 with its Setup on **both** PCs, firewall option ticked, and start it | No UAC prompt from AirBridge. "Transfer Mode Active". Each PC appears on the other within about 10 seconds. |
+| 1 | Install 1.6 with its Setup on **both** PCs, firewall option ticked, and start it | No UAC prompt from AirBridge. "Transfer Mode Active". Each PC appears on the other within about 10 seconds. |
 | 2 | `Get-NetFirewallRule -DisplayName "AirBridge LAN*"` | Two allow rules, group "AirBridge LAN". `Get-NetConnectionProfile` is unchanged. |
 | 3 | Settings: switch the firewall option off, start Transfer Mode, answer the UAC prompt with No, then with Yes | "Nothing was changed"; then the mode with "Stop & Revert". Switch the option on again. |
+| 3c | One PC with its network socket, the other with a USB-C network adapter, one cable between them, no router; send a folder both ways | Found within about a minute, and the transfer works. The log names the speed of the slower end. |
+| 3d | Turn Bluetooth off, start Transfer Mode, choose "Turn on"; then turn Transfer Mode off | Bluetooth goes on, and off again. |
+| 3e | Right-click a file, "Send with AirBridge" | The devices of the Transfer Hub, and "Search for more devices". |
 | 3a | One PC on Wi-Fi, the other on a cable of the same router | They find each other. |
 | 3b | Send your whole user folder | Counter while reading, then progress; locked files are listed as left out. |
 | 4 | Drag a folder from Explorer onto the other PC | Same six-digit code on both; after Accept: progress, then "SHA-256 verified". |

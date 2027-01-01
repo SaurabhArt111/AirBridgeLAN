@@ -34,7 +34,15 @@
             </Grid.ColumnDefinitions>
         <StackPanel Grid.Column="1" Spacing="16">
 
-            <TextBlock Text="Settings" Style="{StaticResource PageTitleStyle}" Margin="0,0,0,6" />
+            <TextBlock Text="Settings" Style="{StaticResource PageTitleStyle}" />
+            <SelectorBar x:Name="Tabs" Margin="-12,0,0,2" SelectionChanged="Tabs_SelectionChanged">
+                <SelectorBarItem x:Name="GeneralTab" Text="General" IsSelected="True" />
+                <SelectorBarItem x:Name="FaqTab" Text="FAQ" />
+                <SelectorBarItem x:Name="NewsTab" Text="What's new" />
+                <SelectorBarItem x:Name="AboutTab" Text="About" />
+            </SelectorBar>
+
+            <StackPanel x:Name="General" Spacing="16">
 
             <!-- Appearance -->
             <Border Style="{StaticResource CardStyle}">
@@ -117,6 +125,11 @@
                                   OnContent="On - only while Transfer Mode is active, encrypted, and you accept every transfer" OffContent="Off" />
                     <ToggleSwitch Header="Quick Share without a common Wi-Fi" IsOn="{x:Bind ViewModel.NearbyEnabled, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.QuickShareEnabled, Mode=OneWay}"
                                   OnContent="On - phones find this PC over Bluetooth; files then move over a direct Wi-Fi link" OffContent="Off - only phones in the same network" />
+                    <ComboBox Header="If Bluetooth is off when Transfer Mode starts" SelectedIndex="{x:Bind ViewModel.BluetoothIndex, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.NearbyEnabled, Mode=OneWay}" MinWidth="320">
+                        <x:String>Ask me</x:String>
+                        <x:String>Turn it on, and off again afterwards</x:String>
+                        <x:String>Leave it off</x:String>
+                    </ComboBox>
                     <ToggleSwitch Header="LocalSend: exchange files with devices that have this free app" IsOn="{x:Bind ViewModel.PhonesEnabled, Mode=TwoWay}"
                                   OnContent="On - only while Transfer Mode is active, encrypted, and you accept every transfer" OffContent="Off" />
                     <StackPanel Orientation="Horizontal" Spacing="12">
@@ -189,7 +202,107 @@
             </Border>
 
             <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap"
-                       Text="Settings are saved automatically. AirBridge LAN keeps its data in %LOCALAPPDATA%\AirBridge, for your Windows account only; the activity log is encrypted." />
+                       Text="Settings are saved automatically." />
+            </StackPanel>
+
+            <!-- Questions -->
+            <StackPanel x:Name="Faq" Spacing="8" Visibility="Collapsed">
+                <Expander Header="A device does not show up" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="Turn on Transfer Mode on both PCs, or open Quick Share or LocalSend on the phone. Guest and office Wi-Fi often keep devices apart; a cable or your own router always works. You can also use &quot;Add by address&quot; in the Transfer Hub." />
+                </Expander>
+                <Expander Header="A PC is found, but sending fails" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="Install the same version with its Setup on both PCs and leave &quot;Allow AirBridge in Windows Firewall&quot; ticked. If another antivirus is installed (McAfee, Norton...), allow AirBridge in it as well. From version 1.6 one of the two PCs is enough: the blocked one connects to the other." />
+                </Expander>
+                <Expander Header="How do I connect two PCs with a cable?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="A network cable from one PC to the other, without a router. A USB-C adapter with a network socket works like a built-in one. Windows needs up to a minute to give both an address. An ordinary USB-C to USB-C cable does not connect two PCs, except between USB4 or Thunderbolt ports." />
+                </Expander>
+                <Expander Header="Why is a transfer slow?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="The slower end decides. Many small USB-C adapters with USB sockets only have a 100 Mbps network socket: about 12 MB per second. One with &quot;Gigabit&quot; or 1000 Mbps is about ten times as fast. The Transfer Hub shows the speed of your connection." />
+                </Expander>
+                <Expander Header="The other device did not ask before receiving" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="It accepted by itself. In LocalSend that is the setting &quot;Quick Save&quot;; in AirBridge the device was marked &quot;Always accept&quot; earlier, see General, Receiving files, Remembered devices." />
+                </Expander>
+                <Expander Header="What are favorites?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="Up to five devices that keep their place on the inner disc, also while they are away. Click an empty place, or a device and then &quot;Add to favorites&quot;. Right-click a file in Explorer to send it to one directly." />
+                </Expander>
+                <Expander Header="Does AirBridge leave Bluetooth on?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="Only if it was on before, or if something else is connected by then, such as headphones. What AirBridge turned on it turns off when Transfer Mode ends." />
+                </Expander>
+                <Expander Header="Does it need the internet?" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <TextBlock TextWrapping="Wrap" Text="No. Nothing leaves your networks, and there is no account." />
+                </Expander>
+            </StackPanel>
+
+            <!-- News: part of the app, nothing is loaded from the internet -->
+            <StackPanel x:Name="News" Spacing="16" Visibility="Collapsed">
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Version 1.6" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock Text="January 2027" Style="{StaticResource CaptionSecondaryStyle}" />
+                        <TextBlock Text="&#x2022;  Two PCs on a cable without a router, also with a USB-C network adapter: found and now also reached, even if there are other network adapters in the PC." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  If a PC lets no connection in, it connects to the other one instead." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  Transfer Hub with your favorites in the middle and everybody else around them." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  Right-click a file: &quot;Send with AirBridge&quot; now lists the devices." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  Offers to turn Bluetooth on, and turns it off again afterwards." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  Tabs in Settings; the icon in the Share window." TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Version 1.5" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock Text="January 2027" Style="{StaticResource CaptionSecondaryStyle}" />
+                        <TextBlock Text="&#x2022;  Android phones without a common Wi-Fi, over Bluetooth and a direct Wi-Fi link." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  A direct link for iPhones, with two codes." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  AirBridge in the Share window of Windows 11." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  Progress of every transfer on the Transfer Hub and as a notification." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  A safer confirmation code between PCs." TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Version 1.4" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock Text="December 2026" Style="{StaticResource CaptionSecondaryStyle}" />
+                        <TextBlock Text="&#x2022;  Finds PCs on every network adapter and says before sending if one cannot be reached." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  No permission question, if Setup was allowed to add AirBridge to the firewall." TextWrapping="Wrap" />
+                        <TextBlock Text="&#x2022;  Folders with hundreds of thousands of files; locked files are left out and listed." TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- About -->
+            <StackPanel x:Name="About" Spacing="16" Visibility="Collapsed">
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Image Source="ms-appx:///Assets/AirBridge.ico" Width="48" Height="48" VerticalAlignment="Top" />
+                        <StackPanel Grid.Column="1" Spacing="6">
+                            <TextBlock Text="AirBridge LAN" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="{x:Bind ViewModel.VersionText}" Style="{StaticResource CaptionSecondaryStyle}" IsTextSelectionEnabled="True" />
+                            <TextBlock Text="Sends files between PCs and phones without the internet, over a cable, Wi-Fi or Bluetooth." TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" Margin="-11,0,0,0">
+                                <HyperlinkButton Content="Releases on GitHub" NavigateUri="https://github.com/SaurabhArt111/AirBridgeLAN/releases" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Privacy" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock TextWrapping="Wrap" Text="No account, no telemetry, no cloud. Files go straight from one device to the other. While Transfer Mode is on, other devices in your networks and, with Bluetooth, next to you can see the name of this PC." />
+                        <TextBlock TextWrapping="Wrap" Text="Settings, the encrypted activity log and the key of this PC are in %LOCALAPPDATA%\AirBridge, for your Windows account only." />
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Thanks to" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock TextWrapping="Wrap" Text="LocalSend for its open protocol, Google for the published Quick Share formats (nearby, Apache 2.0), and the projects that AirBridge contains: .NET, Windows App SDK, CommunityToolkit.Mvvm, SQLite3 Multiple Ciphers and its .NET binding." />
+                        <TextBlock Style="{StaticResource CaptionSecondaryStyle}" TextWrapping="Wrap" Text="Quick Share and Android are trademarks of Google, iPhone of Apple, Windows of Microsoft. AirBridge is independent and not affiliated with them." />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
         </StackPanel>
         </Grid>
     </ScrollViewer>

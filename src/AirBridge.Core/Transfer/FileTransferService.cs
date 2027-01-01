@@ -8,9 +8,9 @@ using System.Security.Cryptography;
 namespace AirBridge.Core.Transfer;
 
 public sealed record PeerEndpoint(IPAddress Address, int Port, string Name, string DeviceId, string? Fingerprint, string? Mac, string? Os,
-    PeerKind Kind = PeerKind.AirBridge, IReadOnlyList<IPAddress>? Others = null)
+    PeerKind Kind = PeerKind.AirBridge, IReadOnlyList<IPAddress>? Others = null, bool ByCall = false)
 {
-    public static PeerEndpoint From(Peer p) => new(p.Address, p.Port, p.Name, p.DeviceId, p.Fingerprint, p.Mac, p.Os, p.Kind, p.OtherAddresses);
+    public static PeerEndpoint From(Peer p) => new(p.Address, p.Port, p.Name, p.DeviceId, p.Fingerprint, p.Mac, p.Os, p.Kind, p.OtherAddresses, p.ByCall);
 }
 
 public sealed class IncomingTransferRequest
@@ -182,6 +182,75 @@ public sealed class FileTransferService : IAsyncDisposable
         _acceptTask = null; _cts = null;
     }
 
+    // ------------------------------------------------------------------------------------ the other PC connects instead
+    //
+    // PC A wants to send, but the firewall of PC B lets nothing in. A asks B with a small datagram; B connects to A and starts with
+    // "ABCALL1 " and the number from the datagram. From then on everything is as if A had connected: A is the TLS client, B the server.
+
+    private const string CallPrefix = "ABCALL1 ";
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<TcpClient>> _called = new();
+    private readonly SemaphoreSlim _answering = new(12, 12);
+
+    /// <summary>Sends the datagram (device id, number). False = nobody there who understands it.</summary>
+    internal Func<string, string, bool>? Ring { get; set; }
+    /// <summary>The device announces itself right now.</summary>
+    internal Func<string, bool>? IsHeard { get; set; }
+
+    internal async Task<TcpClient> CallAsync(PeerEndpoint peer, CancellationToken ct)
+    {
+        string number = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+        var answer = _called[number] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                if (_listener == null || Ring?.Invoke(peer.DeviceId, number) != true) throw new IOException("The other PC cannot be asked to connect.");
+                if (await Task.WhenAny(answer.Task, Task.Delay(400, ct)).ConfigureAwait(false) == answer.Task) return await answer.Task.ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+            }
+            throw new IOException("The other PC did not connect.");
+        }
+        catch { answer.TrySetCanceled(CancellationToken.None); if (answer.Task.Status == TaskStatus.RanToCompletion) answer.Task.Result.Dispose(); throw; }
+        finally { _called.TryRemove(number, out _); }
+    }
+
+    /// <summary>Does the detour work?</summary>
+    internal async Task<bool> TestCallAsync(PeerEndpoint peer)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try { (await CallAsync(peer, limit.Token).ConfigureAwait(false)).Dispose(); return true; }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException) { return false; }
+    }
+
+    /// <summary>A PC in the same network asked this one to connect to it. It gets what it would get by connecting here, nothing more.</summary>
+    internal async Task AnswerAsync(IPAddress address, int port, string number)
+    {
+        if (_cts is not { IsCancellationRequested: false } cts || !_answering.Wait(0)) return;
+        TcpClient? tcp = null;
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            limit.CancelAfter(TimeSpan.FromSeconds(5));
+            tcp = await Wire.ConnectAsync(address, port, limit.Token).ConfigureAwait(false);
+            await tcp.GetStream().WriteAsync(System.Text.Encoding.ASCII.GetBytes(CallPrefix + number), limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { tcp?.Dispose(); return; }
+        finally { _answering.Release(); }
+        await HandleConnectionAsync(tcp, cts.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>True: this was an answer to our own call and has been handed to the transfer that waits for it.</summary>
+    private async Task<bool> TakeAnswerAsync(TcpClient tcp, CancellationToken ct)
+    {
+        var first = new byte[1];
+        if (await tcp.Client.ReceiveAsync(first, SocketFlags.Peek, ct).ConfigureAwait(false) != 1 || first[0] != CallPrefix[0]) return false;      // TLS starts with 0x16
+        var line = new byte[CallPrefix.Length + 32];
+        await tcp.GetStream().ReadExactlyAsync(line, ct).ConfigureAwait(false);
+        string text = System.Text.Encoding.ASCII.GetString(line);
+        if (!text.StartsWith(CallPrefix, StringComparison.Ordinal) || !_called.TryRemove(text[CallPrefix.Length..], out var waiting) || !waiting.TrySetResult(tcp)) tcp.Dispose();
+        return true;
+    }
+
     private async Task HandleConnectionAsync(TcpClient tcp, CancellationToken ct)
     {
         bool holdingPreAuth = false;
@@ -195,6 +264,7 @@ public sealed class FileTransferService : IAsyncDisposable
             using var authCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             authCts.CancelAfter(TimeSpan.FromSeconds(10));
 
+            if (await TakeAnswerAsync(tcp, authCts.Token).ConfigureAwait(false)) return;
             var (ssl, peerFp) = await AuthenticateServerAsync(tcp.GetStream(), authCts.Token).ConfigureAwait(false);
             var ctl = new ControlChannel(ssl);
             var first = await ctl.ReceiveAsync(authCts.Token, Proto.MaxPreAuthBytes).ConfigureAwait(false);

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="1.5.0.0" name="AirBridge.App.app" />
+  <assemblyIdentity version="1.6.0.0" name="AirBridge.App.app" />
 
   <!-- Least privilege: the app itself runs with the user's normal rights. Only the small "helper" role that changes the adapter,
        network profile and firewall is started elevated, through a UAC prompt, while Transfer Mode is on (see HelperHost.cs). -->

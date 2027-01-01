@@ -159,6 +159,7 @@ public sealed partial class MainWindow : Window
         ShutdownOverlay.Visibility = Visibility.Visible;
         // Stops discovery + listener, removes firewall rules, restores IP/DNS/profile, flushes the audit log.
         await Task.Run(() => AppServices.Controller.ShutdownAsync());
+        try { await BluetoothSwitch.RestoreAsync().WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { /* done at the next start */ }
         _closeAllowed = true;
         App.DisposeWindows();
         Close();

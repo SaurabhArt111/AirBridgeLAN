@@ -194,12 +194,15 @@ internal sealed class SendSession
         _ctl = null;
     }
 
+    private Task<(TcpClient Tcp, bool ByCall)> DialAsync(PeerEndpoint way, CancellationToken ct) =>
+        Dialer.ConnectAsync(way, _svc.Ring != null ? _svc.CallAsync : null, _svc.IsHeard?.Invoke(way.DeviceId) == true, ct);
+
     private async Task<(ControlChannel Ctl, TcpClient Tcp, string Fingerprint)> OpenControlAsync(CancellationToken ct)
     {
-        var tcp = await Dialer.ConnectAsync(_peer, ct).ConfigureAwait(false);
+        var (tcp, byCall) = await DialAsync(_peer, ct).ConfigureAwait(false);
         _disposables.Add(tcp);
         tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-        _way = _peer with { Address = ((System.Net.IPEndPoint)tcp.Client.RemoteEndPoint!).Address };
+        _way = _peer with { Address = ((System.Net.IPEndPoint)tcp.Client.RemoteEndPoint!).Address, Others = null, ByCall = byCall };
         _job.PeerAddress = _way.Address.ToString();
 
         var (ssl, serverFp) = await _svc.AuthenticateClientAsync(tcp.GetStream(), _peer.Fingerprint, ct).ConfigureAwait(false);
@@ -274,9 +277,9 @@ internal sealed class SendSession
 
     private async Task<SslStream> OpenDataConnectionAsync(int index, string sessionId, string token, string serverFp, CancellationToken ct)
     {
-        var tcp = new TcpClient { NoDelay = true, SendBufferSize = 1 << 20 };
+        var (tcp, _) = await DialAsync(_way, ct).ConfigureAwait(false);
         _disposables.Add(tcp);
-        await tcp.ConnectAsync(_way.Address, _way.Port, ct).ConfigureAwait(false);
+        tcp.NoDelay = true; tcp.SendBufferSize = 1 << 20;
         var (ssl, _) = await _svc.AuthenticateClientAsync(tcp.GetStream(), serverFp, ct).ConfigureAwait(false);   // pinned to the control cert
         var c = new ControlChannel(ssl);
         await c.SendAsync(new Msg { T = "data_hello", SessionId = sessionId, Token = token, FileId = index }, ct).ConfigureAwait(false);

@@ -285,6 +285,8 @@ public sealed class LocalSendService : IAsyncDisposable, IUploadHost
     {
         var handler = new SocketsHttpHandler
         {
+            ConnectCallback = async (c, ct) => System.Net.IPAddress.TryParse(c.DnsEndPoint.Host, out var ip)
+                ? (await Wire.ConnectAsync(ip, c.DnsEndPoint.Port, ct).ConfigureAwait(false)).GetStream() : throw new IOException("Only addresses are used."),
             UseProxy = false, AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(8), AutomaticDecompression = DecompressionMethods.None,
             SslOptions = new SslClientAuthenticationOptions
             {

@@ -28,6 +28,8 @@ $Cer      = Join-Path $Dir 'ShellMenu\AirBridge.ShellMenu.cer'
 $Package  = 'AirBridgeLAN.ShellMenu'
 $Clsid    = '{6E1D9A52-3B7C-4C0E-9F4A-5D2C81B7E6A3}'
 $ClsidKey = "Software\Classes\CLSID\$Clsid"
+$Plain    = '{6E1D9A52-3B7C-4C0E-9F4A-5D2C81B7E6A4}'       # the same without the list of devices, for the classic menu
+$PlainKey = "Software\Classes\CLSID\$Plain"
 $Verbs    = 'Software\Classes\*\shell\AirBridge', 'Software\Classes\Directory\shell\AirBridge'
 $Task     = 'AirBridge LAN (start with Windows)'
 $Machine  = [Microsoft.Win32.Registry]::LocalMachine
@@ -47,6 +49,7 @@ function Remove-Menu {
     }
     foreach ($k in $Verbs) { $Machine.DeleteSubKeyTree($k, $false) }
     $Machine.DeleteSubKeyTree($ClsidKey, $false)
+    $Machine.DeleteSubKeyTree($PlainKey, $false)
     # Left behind by the older Register-ContextMenu.ps1 (it would show a second entry that asks for UAC every time).
     foreach ($k in $Verbs) { $User.DeleteSubKeyTree($k, $false) }
     Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('SendTo')) 'AirBridge LAN.lnk') -ErrorAction SilentlyContinue
@@ -57,12 +60,12 @@ function Install-Menu {
     Remove-Menu
 
     # Classic menu: Windows 10, and "Show more options" on Windows 11.
-    $c = $Machine.CreateSubKey($ClsidKey); $c.SetValue('', 'AirBridge LAN right-click menu')
+    $c = $Machine.CreateSubKey($PlainKey); $c.SetValue('', 'AirBridge LAN right-click menu')
     $i = $c.CreateSubKey('InprocServer32'); $i.SetValue('', $Dll); $i.SetValue('ThreadingModel', 'Apartment')
     foreach ($k in $Verbs) {
         $v = $Machine.CreateSubKey($k)
         $v.SetValue('', 'Send with AirBridge'); $v.SetValue('Icon', "$Exe,0"); $v.SetValue('MultiSelectModel', 'Player')
-        $v.SetValue('ExplorerCommandHandler', $Clsid)
+        $v.SetValue('ExplorerCommandHandler', $Plain)
     }
 
     # New Windows 11 menu ("App extensions").

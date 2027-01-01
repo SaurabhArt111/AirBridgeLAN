@@ -3,13 +3,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:svc="using:AirBridge.App.Services"
-    Width="132">
+    Width="120">
 
     <!-- One device in orbit around this PC: click for the menu, or drop files on it. -->
     <Button x:Name="Root" Padding="4,6" Background="Transparent" BorderThickness="0" CornerRadius="12" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
             AllowDrop="True" DragOver="Root_DragOver" DragLeave="Root_DragLeave" Drop="Root_Drop" Click="Root_Click"
             AutomationProperties.Name="{x:Bind Peer.Name, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Peer.Details, Mode=OneWay}">
-        <StackPanel Spacing="4">
+        <StackPanel Spacing="4" Opacity="{x:Bind Peer.Presence, Mode=OneWay}">
             <Grid Width="68" Height="68" HorizontalAlignment="Center">
                 <Ellipse x:Name="Target" Margin="0" Stroke="{ThemeResource AccentFillColorDefaultBrush}" StrokeThickness="3" Opacity="0" />
                 <Ellipse Margin="6" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
@@ -22,7 +22,7 @@
                     <FontIcon Glyph="{x:Bind Peer.LinkGlyph, Mode=OneWay}" FontSize="12" />
                 </Border>
                 <Border Width="24" Height="24" CornerRadius="12" HorizontalAlignment="Right" VerticalAlignment="Top" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-                        Visibility="{x:Bind svc:Fn.Vis(Peer.IsFavorite), Mode=OneWay}">
+                        Visibility="{x:Bind svc:Fn.Vis(Peer.IsDefault), Mode=OneWay}">
                     <FontIcon Glyph="&#xE735;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                 </Border>
             </Grid>

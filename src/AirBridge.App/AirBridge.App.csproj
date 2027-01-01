@@ -34,7 +34,7 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <PublishReadyToRun>false</PublishReadyToRun>
     <PublishTrimmed>false</PublishTrimmed>
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <!-- It mostly waits in the background: prefer little memory and no extra garbage collection thread. -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <ApplicationIcon>Assets\AirBridge.ico</ApplicationIcon>

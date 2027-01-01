@@ -75,6 +75,8 @@ public sealed class Peer
     public IReadOnlyList<IPAddress> OtherAddresses { get; set; } = Array.Empty<IPAddress>();
     /// <summary>False: we see its announcements, but it accepts no connection. Null = not known yet.</summary>
     public bool? Reachable { get; set; }
+    /// <summary>It lets no connection in, but connects to this PC when asked.</summary>
+    public bool ByCall { get; set; }
     /// <summary>False: it does not receive our announcements. Null = not known (AirBridge before 1.4 does not say).</summary>
     public bool? HearsUs { get; set; }
 }

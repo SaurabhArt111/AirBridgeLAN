@@ -14,8 +14,13 @@ public sealed partial class PeerViewModel : ObservableObject
     [ObservableProperty] private string _link = "";
     [ObservableProperty] private string _initials = "";
     [ObservableProperty] private string _linkGlyph = "";
-    /// <summary>Files that are dropped or browsed go here without asking.</summary>
+    /// <summary>Has a place on the inner disc.</summary>
     [ObservableProperty] private bool _isFavorite;
+    /// <summary>Files that are dropped or browsed go here without asking.</summary>
+    [ObservableProperty] private bool _isDefault;
+    /// <summary>A favorite that is not here at the moment.</summary>
+    public bool IsAway { get; set; }
+    public double Presence => IsAway ? 0.45 : 1;
     /// <summary>Second line under the name: the connection, or what is going on.</summary>
     [ObservableProperty] private string _status = "";
     /// <summary>Everything else, for the tooltip and the menu.</summary>
@@ -27,13 +32,15 @@ public sealed partial class PeerViewModel : ObservableObject
     [ObservableProperty] private double _progress;
     /// <summary>Only sending right now: nothing can be sent back to it.</summary>
     public bool IsGuest => DeviceId.StartsWith("guest:", StringComparison.Ordinal);
+    /// <summary>A browser on a phone gets a new identity with every visit.</summary>
+    public bool CanBeFavorite => !IsGuest && Model.Kind != PeerKind.Browser;
 
     public void ShowJob(TransferJob? j)
     {
         IsBusy = j != null;
         IsWaiting = j?.Status is TransferStatus.Preparing or TransferStatus.Connecting or TransferStatus.WaitingForAccept;
         Progress = j is { TotalBytes: > 0 } ? Math.Min(100, j.TransferredBytes * 100.0 / j.TotalBytes) : 0;
-        Status = j == null ? IsBlocked ? "Blocked by its firewall" : Link : j.Status switch
+        Status = j == null ? IsBlocked ? "Lets nothing in" : Link : j.Status switch
         {
             TransferStatus.WaitingForAccept => j.Direction == TransferDirection.Send ? "Waiting for them" : "Waiting for you",
             TransferStatus.Transferring => $"{Progress:0} %, {Fmt.Rate(j.SpeedBytesPerSec)}",
@@ -41,6 +48,10 @@ public sealed partial class PeerViewModel : ObservableObject
             _ => "Connecting…",
         };
     }
+
+    /// <summary>A favorite that is away.</summary>
+    public static PeerViewModel Away(FavoriteDevice f) =>
+        new(new Peer { Kind = f.Kind, DeviceId = f.Id, Name = f.Name, DeviceType = f.DeviceType, LinkDescription = "Not here right now" }) { IsAway = true, IsFavorite = true };
 
     public PeerViewModel(Peer p) { DeviceId = p.DeviceId; Model = p; Update(p); }
 
@@ -51,7 +62,7 @@ public sealed partial class PeerViewModel : ObservableObject
         Initials = MakeInitials(p.Name);
         LinkGlyph = p.Kind != PeerKind.AirBridge ? (p.DeviceType == "mobile" ? "\uE8EA" : "\uE977") : p.LinkDescription.StartsWith("Wi-Fi", StringComparison.OrdinalIgnoreCase) ? "\uE701" : "\uE839";
         Details = string.Join("\n", new[] { p.Name, p.Os, p.LinkDescription, Address }.Where(x => x.Length > 0).Distinct());
-        if (!IsBusy) Status = p.Reachable == false ? "Blocked by its firewall" : Link;
+        if (!IsBusy) Status = p.Reachable == false ? "Lets nothing in" : Link;
         IsBlocked = p.Reachable == false;
     }
 
@@ -91,6 +102,16 @@ public sealed partial class TransferHubViewModel : ObservableObject
     /// <summary>A phone nearby is about to share something.</summary>
     [ObservableProperty] private string _shareHint = "";
     private string? _pendingText;
+    public const int MaxFavorites = FavoriteDevice.Max;
+    /// <summary>On the inner disc; also those that are away.</summary>
+    public ObservableCollection<PeerViewModel> Favorites { get; } = new();
+    /// <summary>Everybody else who is here.</summary>
+    public ObservableCollection<PeerViewModel> Others { get; } = new();
+    [ObservableProperty] private string _allDevicesText = "All devices";
+    public string ThisPc { get; } = Environment.MachineName;
+    /// <summary>Chosen in the right-click menu, but not here yet.</summary>
+    private string _waitingFor = "";
+
     /// <summary>Devices that found no seat on the radar.</summary>
     public ObservableCollection<PeerViewModel> MorePeers { get; } = new();
     [ObservableProperty] private bool _hasMorePeers;
@@ -176,19 +197,91 @@ public sealed partial class TransferHubViewModel : ObservableObject
             var existing = Peers.FirstOrDefault(x => x.DeviceId == p.DeviceId);
             if (existing == null) Peers.Add(new PeerViewModel(p)); else existing.Update(p);
         }
-        foreach (var p in Peers) p.IsFavorite = p.DeviceId == _settings.Current.FavoriteDeviceId;
         HasPeers = Peers.Count > 0;
-        var more = Peers.Skip(Controls.RadarView.Seats).ToList();
+        SyncFavorites();
+        var more = Others.Skip(Controls.RadarView.Seats).ToList();
         if (!more.SequenceEqual(MorePeers)) { MorePeers.Clear(); foreach (var p in more) MorePeers.Add(p); }
         HasMorePeers = more.Count > 0;
         IsSearching = Shell.IsActive && !HasPeers;
         LinkAdvice = Shell.IsActive && Shell.LinkGlyph != "\uE701" && Peers.Where(p => p.Model.Kind == PeerKind.AirBridge).Select(p => LinkInfo.SlowPeerHint(p.Name, p.Link)).FirstOrDefault(h => h.Length > 0) is { } hint
             ? hint : Shell.IsSlowLink ? Shell.SpeedHint : "";
         BlockedAdvice = Shell.IsActive && Peers.FirstOrDefault(p => p.IsBlocked) is { } b
-            ? $"{b.Name} is in this network, but its firewall or antivirus does not let AirBridge in, so nothing can be sent to it. On that PC, install AirBridge 1.5 with its Setup and leave \"Allow AirBridge in Windows Firewall\" ticked. If another antivirus is installed there, allow AirBridge in it too."
+            ? $"{b.Name} is in this network, but it lets no connection in and could not connect to this PC either, so nothing can be sent to it. On that PC, install AirBridge 1.6 with its Setup and leave \"Allow AirBridge in Windows Firewall\" ticked. If another antivirus is installed there (McAfee, Norton...), allow AirBridge in it too."
             : "";
         ShowJobs();
+        WriteMenuList();
+        SendToWaiting();
     }
+
+    private void SyncFavorites()
+    {
+        var saved = _settings.Current.Favorites;
+        // Until 1.5 there was one favorite, and it only meant "send here without asking".
+        if (_settings.Current.FavoriteDeviceId.Length > 0 && saved.Count == 0 && Peers.FirstOrDefault(p => p.DeviceId == _settings.Current.FavoriteDeviceId) is { } old && Remember(old)) _settings.Save();
+
+        var disc = saved.Select(f => Peers.FirstOrDefault(p => f.Is(p.Model)) ?? Favorites.FirstOrDefault(p => p.IsAway && f.Is(p.Model)) ?? PeerViewModel.Away(f)).Distinct().ToList();
+        for (int i = 0; i < disc.Count; i++)                                     // in place: the others keep their seats without a flicker
+            if (i >= Favorites.Count) Favorites.Add(disc[i]); else if (Favorites[i] != disc[i]) Favorites[i] = disc[i];
+        while (Favorites.Count > disc.Count) Favorites.RemoveAt(Favorites.Count - 1);
+        foreach (var p in Peers) { p.IsFavorite = disc.Contains(p); p.IsDefault = p.DeviceId == _settings.Current.FavoriteDeviceId; }
+
+        foreach (var gone in Others.Where(p => p.IsFavorite || !Peers.Contains(p)).ToList()) Others.Remove(gone);
+        foreach (var p in Peers.Where(p => !p.IsFavorite && !Others.Contains(p))) Others.Add(p);
+        AllDevicesText = Peers.Count(p => !p.IsGuest) is > 0 and var n ? $"All devices ({n})" : "All devices";
+    }
+
+    private bool Remember(PeerViewModel p)
+    {
+        if (!p.CanBeFavorite || _settings.Current.Favorites.Count >= MaxFavorites) return false;
+        _settings.Current.Favorites.Add(new FavoriteDevice { Id = p.DeviceId, Name = p.Name, Kind = p.Model.Kind, DeviceType = p.Model.DeviceType });
+        return true;
+    }
+
+    private string _menuList = "-";
+
+    /// <summary>What "Send with AirBridge" in the right-click menu offers: who is here, or the favorites while nobody looks.</summary>
+    private void WriteMenuList()
+    {
+        static string Line(string id, bool phone, string name) => $"{id.Replace('\t', ' ').Replace('\n', ' ')}\t{(phone ? "phone" : "pc")}\t{name.Replace('\t', ' ').Replace('\n', ' ')}\n";
+        var here = Peers.Where(p => !p.IsGuest && !p.IsBlocked).OrderByDescending(p => p.IsFavorite).Select(p => Line(p.DeviceId, p.Model.DeviceType == "mobile", p.Name));
+        var away = Favorites.Where(p => p.IsAway).Select(p => Line(p.DeviceId, p.Model.DeviceType == "mobile", p.Name));
+        string list = string.Concat(here.Concat(Shell.IsActive ? Array.Empty<string>() : away).Take(10));
+        if (list == _menuList) return;
+        _menuList = list;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                string temp = AppPaths.MenuDevicesFile + ".tmp";
+                File.WriteAllText(temp, list, new System.Text.UTF8Encoding(false));
+                File.Move(temp, AppPaths.MenuDevicesFile, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _menuList = "-"; }
+        });
+    }
+
+    /// <summary>A device was chosen in the right-click menu: send at once, or as soon as it is here. It still has to accept.</summary>
+    public void SendPendingWhenHere(string deviceId)
+    {
+        _waitingFor = deviceId;
+        SendToWaiting();
+        if (_waitingFor.Length == 0) return;
+        string name = _settings.Current.Favorites.FirstOrDefault(f => f.Id == deviceId)?.Name ?? "the device";
+        Message = $"Looking for {name}. The files are sent as soon as it is here; or choose another device.";
+    }
+
+    private void SendToWaiting()
+    {
+        if (_waitingFor.Length == 0) return;
+        if (!HasPending) { _waitingFor = ""; return; }
+        if (!Shell.IsActive || Peers.FirstOrDefault(p => p.DeviceId == _waitingFor || _settings.Current.Favorites.Any(f => f.Id == _waitingFor && f.Is(p.Model))) is not { IsGuest: false } peer) return;
+        _waitingFor = "";
+        if (Message.StartsWith("Looking for", StringComparison.Ordinal)) Message = "";
+        _ui.Post(() => SendPendingTo(peer));
+    }
+
+    /// <summary>"Search again" in the list of all devices.</summary>
+    public void SearchAgain() { _discovery.SearchNow(); PowerSaver.Update(); }
 
     /// <summary>Progress around the avatars.</summary>
     private void ShowJobs()
@@ -216,10 +309,27 @@ public sealed partial class TransferHubViewModel : ObservableObject
 
     public void ToggleFavorite(PeerViewModel peer)
     {
-        _settings.Current.FavoriteDeviceId = peer.IsFavorite ? "" : peer.DeviceId;
+        if (peer.IsFavorite)
+        {
+            _settings.Current.Favorites.RemoveAll(f => f.Is(peer.Model));
+            if (peer.IsDefault || _settings.Current.FavoriteDeviceId == peer.DeviceId) _settings.Current.FavoriteDeviceId = "";
+        }
+        else if (!Remember(peer))
+        {
+            Message = peer.CanBeFavorite ? $"There is room for {MaxFavorites} favorites. Remove one first." : $"{peer.Name} cannot be kept: it is only here for this visit.";
+            return;
+        }
         _settings.Save();
-        foreach (var p in Peers) p.IsFavorite = p.DeviceId == _settings.Current.FavoriteDeviceId;
-        Message = peer.IsFavorite ? $"Files you drop or browse now go straight to {peer.Name}. They still have to accept." : "Files wait until you choose a device again.";
+        SyncPeers();
+    }
+
+    /// <summary>"Send here without asking me".</summary>
+    public void ToggleDefault(PeerViewModel peer)
+    {
+        _settings.Current.FavoriteDeviceId = peer.IsDefault ? "" : peer.DeviceId;
+        _settings.Save();
+        SyncPeers();
+        Message = peer.IsDefault ? $"Files you drop or browse now go straight to {peer.Name}. They still have to accept." : "Files wait until you choose a device again.";
     }
 
     /// <summary>For networks that block discovery: contacts one address directly.</summary>
@@ -243,6 +353,8 @@ public sealed partial class TransferHubViewModel : ObservableObject
 
     private static string GuestHint(PeerViewModel peer) => $"{peer.Name} is only sending right now. To send something to it, open Quick Share on it (quick settings) and let everyone nearby share with it.";
 
+    private static string AwayHint(PeerViewModel peer) => $"{peer.Name} is not here right now. " + (peer.Model.Kind == PeerKind.QuickShare ? "Open Quick Share on it." : "Open AirBridge on it, with Transfer Mode on.");
+
     /// <summary>Drop on a specific PC.</summary>
     public bool SendTo(PeerViewModel peer, IReadOnlyList<string> paths)
     {
@@ -250,6 +362,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         if (valid.Count == 0) { Message = "Nothing to send - those items are not regular files or folders."; return false; }
         if (!Shell.IsActive) { Message = "Start Transfer Mode first."; return false; }
         if (peer.IsGuest) { Message = GuestHint(peer); return false; }
+        if (peer.IsAway) { Message = AwayHint(peer); return false; }
 
         _transfer.Send(PeerEndpoint.From(peer.Model), valid);
         Message = "";                    // the transfer itself shows how it is going, and how it ended
@@ -261,6 +374,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
     public void SetPending(IEnumerable<string> paths, bool autoSend = true)
     {
         _pendingText = null;
+        _waitingFor = "";
         PendingPaths.Clear();
         foreach (var p in paths.Where(p => File.Exists(p) || Directory.Exists(p))) PendingPaths.Add(p);
         HasPending = PendingPaths.Count > 0;
@@ -270,7 +384,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         if (!HasPending) return;
         if (!Shell.IsActive) { Message = "Start Transfer Mode, then choose the receiving device."; return; }
         if (!autoSend) return;
-        if (Peers.FirstOrDefault(p => p.IsFavorite) is { } favorite) SendPendingTo(favorite);
+        if (Peers.FirstOrDefault(p => p.IsDefault) is { } favorite) SendPendingTo(favorite);
         else if (Peers.Where(p => !p.IsGuest).ToList() is [var only]) SendPendingTo(only);
     }
 
@@ -291,6 +405,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
         {
             if (!Shell.IsActive) { Message = "Start Transfer Mode first."; return; }
             if (peer.IsGuest) { Message = GuestHint(peer); return; }
+            if (peer.IsAway) { Message = AwayHint(peer); return; }
             _transfer.SendText(PeerEndpoint.From(peer.Model), _pendingText);
             ClearPending();
             TransferStarted?.Invoke();
@@ -303,6 +418,7 @@ public sealed partial class TransferHubViewModel : ObservableObject
     [RelayCommand]
     private void ClearPending()
     {
+        _waitingFor = "";
         _pendingText = null; PendingPaths.Clear(); HasPending = false; PendingSummary = PendingNames = "";
     }
 }

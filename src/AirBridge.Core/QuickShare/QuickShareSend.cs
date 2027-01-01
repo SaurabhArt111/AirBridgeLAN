@@ -171,9 +171,7 @@ internal sealed class QuickShareSend
             catch (Exception ex) when (ex is not OperationCanceledException) { throw new IOException($"{_peer.Name} cannot be reached over Bluetooth. Keep its Quick Share screen open and hold it close to this PC."); }
             return new SecureChannel(s, s, slow: true);
         }
-        var tcp = new TcpClient(AddressFamily.InterNetwork);
-        try { await tcp.ConnectAsync(_peer.Address, _peer.Port, ct).ConfigureAwait(false); return new SecureChannel(tcp); }
-        catch { tcp.Dispose(); throw; }
+        return new SecureChannel(await Wire.ConnectAsync(_peer.Address, _peer.Port, ct).ConfigureAwait(false));
     }
 
     /// <summary>The phone opened a Wi-Fi of its own for this transfer: go there. If that fails everything stays on Bluetooth.</summary>
@@ -211,10 +209,8 @@ internal sealed class QuickShareSend
     {
         while (true)
         {
-            var tcp = new TcpClient(AddressFamily.InterNetwork);
-            try { await tcp.ConnectAsync(address, port, ct).ConfigureAwait(false); return tcp; }
-            catch (SocketException) when (!ct.IsCancellationRequested) { tcp.Dispose(); await Task.Delay(500, ct).ConfigureAwait(false); }
-            catch { tcp.Dispose(); throw; }
+            try { return await Wire.ConnectAsync(address, port, ct).ConfigureAwait(false); }
+            catch (SocketException) when (!ct.IsCancellationRequested) { await Task.Delay(500, ct).ConfigureAwait(false); }
         }
     }
 

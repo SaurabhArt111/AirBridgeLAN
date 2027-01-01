@@ -39,6 +39,7 @@ public static class PowerSaver
         AppServices.Discovery.Quiet = AppServices.Phones.Quiet = !visible;
         NearbyBeacon.Update(visible && AppServices.Shell.IsActive && AppServices.Settings.Current.QuickShareEnabled);
         AppServices.QuickShare.Listen(visible && AppServices.Transfer.ActiveJobCount == 0);        // searching would take air time from the transfer
+        BluetoothSwitch.Update();
         if (saving == _saving) return;
         _saving = saving;
         Throttle(saving);

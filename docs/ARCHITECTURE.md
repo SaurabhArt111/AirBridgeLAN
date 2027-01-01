@@ -52,6 +52,8 @@ Every 2 s, on **each** connected IPv4 adapter, a JSON announcement (magic `ABLAN
 
 * **Nobody found**: the same announcement goes to every address of small networks (up to /24), after 4 s, 14 s, then twice a minute while a window is open, rarely while hidden.
 * **Routes**: a PC may have several addresses. Each is tried with a TCP connection to the transfer port; the best one that works is shown and used. `Reachable = false` is what the interface calls "Blocked by its firewall". `Dialer` tries all addresses 250 ms apart when a transfer starts.
+* **The right adapter** (`Wire`): every outgoing connection starts from a local address in the network of the target, because several adapters may have the same network (169.254.0.0/16 without a router). Windows uses the strong host model, so the local address decides the adapter. Without one, or if it does not answer, Windows chooses.
+* **Connecting back** (`calls: true`, since 1.6): if PC B accepts no connection, A sends the datagram `call` with a 128-bit number to B. B checks that it knows A with this fingerprint from this address, connects to A's transfer port and sends `ABCALL1 ` and the number. A hands that connection to the waiting transfer; from then on A is the TLS client and B the server as always, so nothing changes in who is checked and who is asked. Announcements are sent from the discovery port, so that what comes back counts as an answer for B's firewall.
 
 ## Transfer protocol v1 (TCP, default 45600, mutual TLS 1.2/1.3)
 
@@ -116,6 +118,14 @@ A remembered device is a row in `peers` with `trusted = 1`. Announcements are no
 ## Share window (Windows 11)
 
 The identity package of the right-click menu also declares `windows.shareTarget`. Windows then starts a second `AirBridge.exe` with that identity. `ShareTarget` copies what lives in private folders to the outbox, writes paths (`*.txt`) or text (`*.say`) to the same inbox the right-click menu uses, and ends. If AirBridge is not running it is started through Explorer, so that the main process never has the package identity.
+
+## Right-click menu
+
+`AirBridge.ShellExt.dll` has two classes: one with a submenu for the Windows 11 menu, a plain one for the classic menu. The list comes from `devices.txt`, which the app writes when devices come and go (favorites while Transfer Mode is off). A chosen device is the first line `to|<id>` in the inbox; `SendPendingWhenHere` sends at once or when the device appears. The pictures of the identity package have to be in `Assets` of the install folder, because Windows resolves them there.
+
+## Bluetooth
+
+`BluetoothSwitch` offers to turn the radio on when Transfer Mode starts and the window is visible. `BluetoothIsOurs` in the settings remembers that it has to go off again, also after a crash. It stays on if a device is connected by then.
 
 ## UI notes
 

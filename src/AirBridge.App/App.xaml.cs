@@ -116,7 +116,7 @@ public partial class App : Application
     {
         try { if (Program.TakeShowRequest()) MainWindow!.ShowFromTray(); } catch (IOException) { }
         var paths = new List<string>();
-        string? text = null;
+        string? text = null, device = null;
         foreach (var inbox in Program.ShellInboxes())
         {
             try
@@ -124,7 +124,8 @@ public partial class App : Application
                 if (!Directory.Exists(inbox)) continue;
                 foreach (var file in Directory.GetFiles(inbox, "*.txt"))
                 {
-                    paths.AddRange(File.ReadAllLines(file).Select(l => ShareTarget.Resolve(inbox, l)));
+                    foreach (string line in File.ReadAllLines(file))
+                        if (line.StartsWith("to|", StringComparison.Ordinal)) device = line[3..]; else paths.Add(ShareTarget.Resolve(inbox, line));
                     File.Delete(file);
                 }
                 foreach (var file in Directory.GetFiles(inbox, "*" + ShareTarget.TextExtension))
@@ -138,12 +139,13 @@ public partial class App : Application
         }
         if (paths.Count == 0 && string.IsNullOrWhiteSpace(text)) return;
 
-        // No auto-send, not even to the favorite: the person always picks the device for items that came from Explorer.
+        // Sent only if the person picked a device in the right-click menu; otherwise the choice is made here, whatever the default device is.
         if (paths.Count == 0) AppServices.Hub.SetPendingText(text!);
         else AppServices.Hub.SetPending(AppServices.Hub.PendingPaths.Concat(paths).Distinct().ToList(), autoSend: false);
         if (!AppServices.Hub.HasPending) return;
         Flyout.Show();
         if (AppServices.Settings.Current.AutoStartOnShellSend && AppServices.Shell.ActivateCommand.CanExecute(null))
             AppServices.Shell.ActivateCommand.Execute(null);
+        if (device is { Length: > 0 } && paths.Count > 0) AppServices.Hub.SendPendingWhenHere(device);
     }
 }

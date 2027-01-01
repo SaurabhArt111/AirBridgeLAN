@@ -1,0 +1,305 @@
+/* Shared by the AirBridge pages. Colours follow the light or dark setting of the device. */
+:root {
+    color-scheme: light dark;
+    --bg: light-dark(#f3f3f3, #202020);
+    --layer: light-dark(#fff, #2b2b2b);
+    --sub: light-dark(#f9f9f9, #272727);
+    --line: light-dark(#e0e0e0, #1d1d1d);
+    --edge: light-dark(#d0d0d0, #454545);
+    --ink: light-dark(#1a1a1a, #fff);
+    --soft: light-dark(#5c5c5c, #c8c8c8);
+    --accent: light-dark(#005fb8, #60cdff);
+    --on: light-dark(#fff, #00293d);
+    --tint: light-dark(#e3effa, #21384a);
+    --good: light-dark(#0f7b0f, #6ccb5f)
+}
+
+:root[data-theme=light] {
+    color-scheme: light
+}
+
+:root[data-theme=dark] {
+    color-scheme: dark
+}
+
+* {
+    box-sizing: border-box;
+    min-width: 0
+}
+
+html {
+    scroll-padding-top: 72px
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    overflow-x: clip
+}
+
+h1, h2, h3 {
+    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    font-weight: 600;
+    margin: 0;
+    text-wrap: balance
+}
+
+h1 {
+    font-size: clamp(34px, 4.6vw, 54px);
+    line-height: 1.12;
+    letter-spacing: -.012em
+}
+
+h2 {
+    font-size: clamp(25px, 2.8vw, 34px);
+    line-height: 1.2
+}
+
+h3 {
+    font-size: 16px;
+    line-height: 1.4
+}
+
+p {
+    margin: 0;
+    max-width: 68ch
+}
+
+a {
+    color: var(--accent)
+}
+
+svg {
+    display: block;
+    flex: none
+}
+
+.wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 clamp(16px, 4vw, 32px)
+}
+
+section {
+    padding: clamp(34px, 4.4vw, 54px) 0
+}
+
+section>.wrap>p {
+    color: var(--soft);
+    margin-top: 8px;
+    font-size: 17px
+}
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 20px;
+    border-radius: 4px;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid var(--edge);
+    background: var(--layer);
+    color: var(--ink)
+}
+
+.btn.main {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on)
+}
+
+.btn:hover {
+    filter: brightness(.96)
+}
+
+:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+    border-radius: 4px
+}
+
+.stack {
+    display: grid;
+    gap: 4px;
+    margin-top: 24px
+}
+
+.card {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    background: var(--layer);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 15px 18px
+}
+
+.card>div {
+    flex: 1
+}
+
+.card p {
+    color: var(--soft);
+    font-size: 15px
+}
+
+.card>svg {
+    color: var(--accent)
+}
+
+@media (prefers-reduced-motion:reduce) {
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important
+    }
+}
+
+@media(max-width:560px) {
+    .card {
+        gap: 14px;
+        padding: 14px
+    }
+}
+
+.bar1 {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(24px) saturate(1.4);
+    border-bottom: 1px solid var(--line)
+}
+
+.bar1 .wrap {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    min-height: 56px
+}
+
+.bar1 a {
+    color: var(--ink);
+    text-decoration: none;
+    padding: 9px 12px;
+    border-radius: 4px;
+    font-size: 15px
+}
+
+.bar1 a:hover {
+    background: color-mix(in srgb, var(--ink) 7%, transparent)
+}
+
+.bar1 .logo {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-weight: 600;
+    margin-right: auto;
+    padding-left: 0
+}
+
+.bar1 a.btn {
+    padding: 6px 16px;
+    min-height: 36px;
+    color: var(--on)
+}
+
+.bar1 a.btn:hover {
+    background: var(--accent)
+}
+
+@media(max-width:760px) {
+    .bar1 a:not(.logo):not(.btn):not(.keep) {
+        display: none
+    }
+}
+
+footer {
+    border-top: 1px solid var(--line);
+    color: var(--soft);
+    font-size: 14px
+}
+
+footer .wrap {
+    padding-block: 24px
+}
+
+footer nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 22px;
+    margin-bottom: 14px
+}
+
+footer nav a {
+    color: var(--ink);
+    padding: 6px 0;
+    text-underline-offset: 3px
+}
+
+/* Text pages: privacy.html and guidelines.html */
+.skip {
+    position: absolute;
+    left: -999px;
+    top: 8px;
+    z-index: 9;
+    background: var(--accent);
+    color: var(--on);
+    padding: 10px 16px;
+    border-radius: 4px
+}
+
+.skip:focus {
+    left: 16px
+}
+
+.doc {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: clamp(36px, 6vw, 72px) clamp(16px, 4vw, 32px) clamp(48px, 7vw, 88px)
+}
+
+.doc h1 {
+    font-size: clamp(32px, 4.4vw, 46px)
+}
+
+.doc .date {
+    color: var(--soft);
+    font-size: 15px;
+    margin-top: 10px
+}
+
+.doc .lead {
+    font-size: 20px;
+    line-height: 1.5;
+    margin: 28px 0 8px
+}
+
+.doc h2 {
+    font-size: 22px;
+    margin: 38px 0 8px
+}
+
+.doc p+p, .doc ul+p {
+    margin-top: 12px
+}
+
+.doc ul {
+    margin: 10px 0 0;
+    padding-left: 1.25em;
+    display: grid;
+    gap: 10px;
+    max-width: 68ch
+}
+
+.doc code {
+    font: 14px/1.5 Consolas, ui-monospace, Menlo, monospace;
+    background: var(--layer);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 6px;
+    overflow-wrap: anywhere
+}

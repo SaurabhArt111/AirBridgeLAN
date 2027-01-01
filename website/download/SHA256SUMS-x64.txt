@@ -1,0 +1,2 @@
+1503e12348af4efb88b7f18d4bfe31d4f968486ef7379c6ba7e621c5118de842  AirBridgeLAN-Setup-x64.exe
+13a402f13ff60f22bddeccc08b5697de4e906ab8f0fdd32057f2d4ca335e6276  AirBridgeLAN-x64.zip

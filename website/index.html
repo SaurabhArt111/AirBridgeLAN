@@ -1,243 +1,1257 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AirBridge LAN</title>
-<meta name="claude:search" content="Product website for AirBridge LAN, a Windows app that moves files between PCs over Ethernet, USB4 or Wi-Fi without internet, and exchanges files with iPhones and Android phones. Windows 11 style page with a drawn app window whose devices circle this PC, a calculator for transfer times per connection, tabs for iPhone, Android and LocalSend, a list of the Windows settings it changes and restores, security facts, questions and a download section.">
-<meta name="description" content="Send files between Windows PCs by cable or on your own network, and to and from iPhones and Android phones. No internet, no account.">
-<link rel="icon" href="icon.png">
-<style>
-:root{color-scheme:light dark;--bg:light-dark(#f3f3f3,#202020);--layer:light-dark(#fff,#2b2b2b);--sub:light-dark(#f9f9f9,#272727);--line:light-dark(#e0e0e0,#1d1d1d);--edge:light-dark(#d0d0d0,#454545);--ink:light-dark(#1a1a1a,#fff);--soft:light-dark(#5c5c5c,#c8c8c8);--accent:light-dark(#005fb8,#60cdff);--on:light-dark(#fff,#00293d);--tint:light-dark(#e3effa,#21384a);--good:light-dark(#0f7b0f,#6ccb5f)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;font-weight:600;margin:0;text-wrap:balance}
-h1{font-size:clamp(34px,4.6vw,54px);line-height:1.12;letter-spacing:-.012em}h2{font-size:clamp(25px,2.8vw,34px);line-height:1.2}h3{font-size:16px;line-height:1.4}
-p{margin:0;max-width:68ch}a{color:var(--accent)}svg{display:block;flex:none}
-.wrap{max-width:1120px;margin:0 auto;padding:0 clamp(16px,4vw,32px)}
-section{padding:clamp(34px,4.4vw,54px) 0}section>.wrap>p{color:var(--soft);margin-top:8px;font-size:17px}
-.btn{display:inline-flex;align-items:center;min-height:44px;padding:8px 20px;border-radius:4px;font-weight:600;text-decoration:none;border:1px solid var(--edge);background:var(--layer);color:var(--ink)}
-.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn:hover{filter:brightness(.96)}
-:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:4px}
-.stack{display:grid;gap:4px;margin-top:24px}
-.card{display:flex;gap:18px;align-items:center;background:var(--layer);border:1px solid var(--line);border-radius:4px;padding:15px 18px}
-.card>div{flex:1}.card p{color:var(--soft);font-size:15px}.card>svg{color:var(--accent)}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media(max-width:560px){.card{gap:14px;padding:14px}}
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AirBridge LAN: send files between PCs and phones without internet</title>
+  <meta name="description"
+    content="Send files between Windows PCs by cable or on your own network, and to and from iPhones and Android phones. No internet, no account.">
+  <meta name="theme-color" content="#f3f3f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#202020" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://saurabhart111.github.io/airBridge/">
+  <link rel="icon" href="icon.png">
+  <meta property="og:title" content="AirBridge LAN">
+  <meta property="og:description"
+    content="Send files between Windows PCs by cable or on your own network, and to and from iPhones and Android phones. No internet, no account.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://saurabhart111.github.io/airBridge/">
+  <meta property="og:image" content="https://saurabhart111.github.io/airBridge/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
 
-<style>
-.bar1{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(24px) saturate(1.4);border-bottom:1px solid var(--line)}
-.bar1 .wrap{display:flex;gap:4px;align-items:center;min-height:56px}
-.bar1 a{color:var(--ink);text-decoration:none;padding:9px 12px;border-radius:4px;font-size:15px}.bar1 a:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
-.bar1 .logo{display:flex;gap:10px;align-items:center;font-weight:600;margin-right:auto;padding-left:0}
-.bar1 a.btn{padding:6px 16px;min-height:36px;color:var(--on)}.bar1 a.btn:hover{background:var(--accent)}
-@media(max-width:760px){.bar1 a:not(.logo):not(.btn){display:none}}
-</style>
-<header class="bar1"><nav class="wrap" aria-label="Main">
-  <a class="logo" href="#top"><img src="icon.png" width="24" height="24" alt="">AirBridge LAN</a>
-  <a href="#phones">Phones</a><a href="#finding">Finding devices</a><a href="#speed">Speed</a><a href="#windows">What it changes</a><a href="#security">Security</a><a class="btn main" href="#download">Download</a>
-</nav></header>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="bar1">
+    <nav class="wrap" aria-label="Main">
+      <a class="logo" href="#top"><img src="icon.png" width="24" height="24" alt="">AirBridge LAN</a>
+      <a href="#phones">Phones</a><a href="#speed">Speed</a><a href="#security">Security</a><a
+        href="guidelines.html">Guidelines</a><a href="privacy.html">Privacy</a><a class="keep"
+        href="https://saurabhart111.github.io/">Portfolio</a><a class="btn main" href="#download">Download</a>
+    </nav>
+  </header>
+  <main>
 
-<style>
-.hero{overflow-x:clip;padding:clamp(36px,5vw,64px) 0 clamp(40px,5vw,64px)}
-.hero .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.22fr);gap:36px 56px;align-items:center}
-.hero p{font-size:18px;color:var(--soft);margin-top:18px}
-.hero .act{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
-.scene{position:relative;padding-bottom:34px}
-.win11{background:var(--sub);border:1px solid var(--edge);border-radius:8px;box-shadow:0 18px 48px rgb(0 0 0/.2);overflow:hidden}
-.win11 .cap{display:flex;align-items:center;gap:8px;height:34px;padding-left:12px;font-size:12px}
-.win11 .cap img{margin-right:2px}.win11 .cap span:nth-of-type(1){margin-right:auto}.win11 .cap i{width:42px;height:34px;display:grid;place-items:center}
-.win11 .page{margin:0 0 0 46px;background:var(--layer);border:1px solid var(--line);border-width:1px 0 0 1px;border-radius:8px 0 0 0;padding:14px 18px 18px}
-.win11 .rail{position:absolute;left:0;width:46px;display:grid;gap:10px;justify-items:center;padding-top:14px;color:var(--soft)}
-.win11 .rail :first-child{color:var(--accent)}
-.win11 .h{display:flex;justify-content:space-between;align-items:center;gap:12px}.win11 .h b{font-size:19px}
-.pill{font-size:12px;font-weight:600;color:var(--good);background:color-mix(in srgb,var(--good) 13%,transparent);padding:4px 10px;border-radius:99px;white-space:nowrap}
-.radar{width:100%;height:auto;margin-top:2px}
-.radar text{font-family:inherit;fill:var(--ink);text-anchor:middle}.radar .c{fill:var(--soft);font-size:11px}
-.radar .pulse{animation:pulse 4.8s linear infinite;transform-origin:260px 170px}.radar .pulse:nth-of-type(2){animation-delay:-1.6s}.radar .pulse:nth-of-type(3){animation-delay:-3.2s}
-@keyframes pulse{from{transform:scale(.25);opacity:.55}to{transform:scale(1);opacity:0}}
-.radar .run{stroke-dasharray:176;animation:run 5s ease-out both}@keyframes run{from{stroke-dashoffset:176}to{stroke-dashoffset:0}}
-.link{display:flex;gap:12px;align-items:center;border:1px solid var(--line);background:var(--sub);border-radius:4px;padding:9px 12px;font-size:13px}.link div{flex:1}.link small{display:block;color:var(--soft)}.link svg{color:var(--accent)}
-.toast{position:absolute;right:-14px;bottom:0;width:min(300px,86%);background:var(--layer);border:1px solid var(--edge);border-radius:8px;box-shadow:0 10px 30px rgb(0 0 0/.24);padding:12px 14px;font-size:13px;animation:toast .45s 4.6s cubic-bezier(0,0,0,1) both}
-@keyframes toast{from{transform:translateX(60px);opacity:0}}
-.toast .a{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--soft);margin-bottom:6px}.toast b{display:block;font-size:14px}.toast span.k{display:block;text-align:center;border:1px solid var(--edge);border-radius:4px;padding:5px;margin-top:10px;background:var(--sub)}
-@media(max-width:900px){.hero .cols{grid-template-columns:minmax(0,1fr)}.toast{right:8px}}
-@media(max-width:560px){.win11 .rail{display:none}.win11 .page{margin-left:0;border-left:0;padding:12px}.scene{padding-bottom:60px}}
-</style>
-<section class="hero" id="top"><div class="wrap cols">
-  <div>
-    <h1>Send files between your PCs and phones, without the internet</h1>
-    <p>AirBridge joins two Windows PCs by network cable, USB4 or Wi-Fi and moves whole folders at the speed the cable allows. iPhones and Android phones can send and receive as well.</p>
-    <div class="act"><a class="btn main" href="#download">Download for Windows</a><a class="btn" href="#speed">How fast is my cable?</a></div>
-  </div>
-  <div class="scene" role="img" aria-label="The AirBridge window: this PC in the middle, two other PCs, an iPhone and an Android phone around it, and a notification that a folder was sent">
-    <div class="win11" aria-hidden="true">
-      <div class="cap"><img src="icon.png" width="16" height="16" alt=""><span>AirBridge LAN</span><i><svg width="10" height="10"><path d="M0 5h10" stroke="currentColor"/></svg></i><i><svg width="10" height="10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></i><i><svg width="10" height="10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></i></div>
-      <div class="rail"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10M8 10.5l4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg></div>
-      <div class="page">
-        <div class="h"><b>Transfer Hub</b><span class="pill">Transfer Mode Active</span></div>
-        <svg class="radar" viewBox="0 0 520 344">
-          <g fill="none" stroke="var(--accent)" stroke-width="1.4"><circle class="pulse" cx="260" cy="170" r="165"/><circle class="pulse" cx="260" cy="170" r="165"/><circle class="pulse" cx="260" cy="170" r="165"/></g>
-          <ellipse cx="260" cy="170" rx="172" ry="112" fill="none" stroke="var(--edge)" stroke-dasharray="2 6"/>
-          <circle cx="260" cy="170" r="52" fill="var(--accent)" opacity=".12"/><circle cx="260" cy="170" r="32" fill="var(--accent)"/>
-          <g transform="translate(246 156)" fill="none" stroke="var(--on)" stroke-width="2" stroke-linecap="round"><rect width="28" height="19" rx="2"/><path d="M8 26h12M14 19v7"/></g>
-          <g><circle cx="88" cy="170" r="23" fill="var(--accent)"/><circle class="run" cx="88" cy="170" r="28" fill="none" stroke="var(--accent)" stroke-width="3" transform="rotate(-90 88 170)"/><text x="88" y="175.5" style="fill:var(--on);font-size:15px;font-weight:600">SP</text><text x="88" y="216" style="font-size:13px;font-weight:600">Studio-PC</text><text class="c" x="88" y="231">1 Gbps Ethernet</text><g transform="translate(99 179)"><circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)"/><g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></g></g></g><g><circle cx="432" cy="170" r="23" fill="var(--accent)"/><text x="432" y="175.5" style="fill:var(--on);font-size:15px;font-weight:600">LA</text><text x="432" y="216" style="font-size:13px;font-weight:600">Laptop</text><text class="c" x="432" y="231">1 Gbps Ethernet</text><g transform="translate(443 179)"><circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)"/><g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></g></g></g><g><circle cx="174" cy="48" r="23" fill="var(--accent)"/><text x="174" y="53.5" style="fill:var(--on);font-size:15px;font-weight:600">IP</text><text x="174" y="94" style="font-size:13px;font-weight:600">iPhone</text><text class="c" x="174" y="109">Page of this PC</text><g transform="translate(185 57)"><circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)"/><g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></g></g></g><g><circle cx="346" cy="262" r="23" fill="var(--accent)"/><text x="346" y="267.5" style="fill:var(--on);font-size:15px;font-weight:600">P9</text><text x="346" y="308" style="font-size:13px;font-weight:600">Pixel 9</text><text class="c" x="346" y="323">Quick Share</text><g transform="translate(357 271)"><circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)"/><g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></g></g></g>
-        </svg>
-        <div class="link"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7v4a4 4 0 0 0 4 4h8a4 4 0 0 1 4 4v1M2 3h4v4H2z"/></svg><div><b>1 Gbps Ethernet</b><small>Ethernet, 192.168.137.21</small></div><div style="flex:none;text-align:right"><b>about 118 MB/s</b><small>possible file speed</small></div></div>
+    <style>
+      .hero {
+        overflow-x: clip;
+        padding: clamp(36px, 5vw, 64px) 0 clamp(40px, 5vw, 64px)
+      }
+
+      .hero .cols {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr);
+        gap: 36px 56px;
+        align-items: center
+      }
+
+      .hero p {
+        font-size: 18px;
+        color: var(--soft);
+        margin-top: 18px
+      }
+
+      .hero .act {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 26px
+      }
+
+      .scene {
+        position: relative;
+        padding-bottom: 34px
+      }
+
+      .win11 {
+        background: var(--sub);
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        box-shadow: 0 18px 48px rgb(0 0 0/.2);
+        overflow: hidden
+      }
+
+      .win11 .cap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        padding-left: 12px;
+        font-size: 12px
+      }
+
+      .win11 .cap img {
+        margin-right: 2px
+      }
+
+      .win11 .cap span:nth-of-type(1) {
+        margin-right: auto
+      }
+
+      .win11 .cap i {
+        width: 42px;
+        height: 34px;
+        display: grid;
+        place-items: center
+      }
+
+      .win11 .page {
+        margin: 0 0 0 46px;
+        background: var(--layer);
+        border: 1px solid var(--line);
+        border-width: 1px 0 0 1px;
+        border-radius: 8px 0 0 0;
+        padding: 14px 18px 18px
+      }
+
+      .win11 .rail {
+        position: absolute;
+        left: 0;
+        width: 46px;
+        display: grid;
+        gap: 10px;
+        justify-items: center;
+        padding-top: 14px;
+        color: var(--soft)
+      }
+
+      .win11 .rail :first-child {
+        color: var(--accent)
+      }
+
+      .win11 .h {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px
+      }
+
+      .win11 .h b {
+        font-size: 19px
+      }
+
+      .pill {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--good);
+        background: color-mix(in srgb, var(--good) 13%, transparent);
+        padding: 4px 10px;
+        border-radius: 99px;
+        white-space: nowrap
+      }
+
+      .radar {
+        width: 100%;
+        height: auto;
+        margin-top: 2px
+      }
+
+      .radar text {
+        font-family: inherit;
+        fill: var(--ink);
+        text-anchor: middle
+      }
+
+      .radar .c {
+        fill: var(--soft);
+        font-size: 11px
+      }
+
+      .radar .pulse {
+        animation: pulse 4.8s linear infinite;
+        transform-origin: 260px 170px
+      }
+
+      .radar .pulse:nth-of-type(2) {
+        animation-delay: -1.6s
+      }
+
+      .radar .pulse:nth-of-type(3) {
+        animation-delay: -3.2s
+      }
+
+      @keyframes pulse {
+        from {
+          transform: scale(.25);
+          opacity: .55
+        }
+
+        to {
+          transform: scale(1);
+          opacity: 0
+        }
+      }
+
+      .radar .run {
+        stroke-dasharray: 176;
+        animation: run 5s ease-out both
+      }
+
+      @keyframes run {
+        from {
+          stroke-dashoffset: 176
+        }
+
+        to {
+          stroke-dashoffset: 0
+        }
+      }
+
+      .link {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        border: 1px solid var(--line);
+        background: var(--sub);
+        border-radius: 4px;
+        padding: 9px 12px;
+        font-size: 13px
+      }
+
+      .link div {
+        flex: 1
+      }
+
+      .link small {
+        display: block;
+        color: var(--soft)
+      }
+
+      .link svg {
+        color: var(--accent)
+      }
+
+      .toast {
+        position: absolute;
+        right: -14px;
+        bottom: 0;
+        width: min(300px, 86%);
+        background: var(--layer);
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        box-shadow: 0 10px 30px rgb(0 0 0/.24);
+        padding: 12px 14px;
+        font-size: 13px;
+        animation: toast .45s 4.6s cubic-bezier(0, 0, 0, 1) both
+      }
+
+      @keyframes toast {
+        from {
+          transform: translateX(60px);
+          opacity: 0
+        }
+      }
+
+      .toast .a {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 12px;
+        color: var(--soft);
+        margin-bottom: 6px
+      }
+
+      .toast b {
+        display: block;
+        font-size: 14px
+      }
+
+      .toast span.k {
+        display: block;
+        text-align: center;
+        border: 1px solid var(--edge);
+        border-radius: 4px;
+        padding: 5px;
+        margin-top: 10px;
+        background: var(--sub)
+      }
+
+      @media(max-width:900px) {
+        .hero .cols {
+          grid-template-columns: minmax(0, 1fr)
+        }
+
+        .toast {
+          right: 8px
+        }
+      }
+
+      @media(max-width:560px) {
+        .win11 .rail {
+          display: none
+        }
+
+        .win11 .page {
+          margin-left: 0;
+          border-left: 0;
+          padding: 12px
+        }
+
+        .scene {
+          padding-bottom: 60px
+        }
+      }
+    </style>
+    <section class="hero" id="top">
+      <div class="wrap cols">
+        <div>
+          <h1>Send files between your PCs and phones, without the internet</h1>
+          <p>AirBridge joins two Windows PCs by network cable, USB4 or Wi-Fi and moves whole folders at the speed the
+            cable allows. iPhones and Android phones can send and receive as well.</p>
+          <div class="act"><a class="btn main" href="#download">Download for Windows</a><a class="btn" href="#speed">How
+              fast is my cable?</a></div>
+        </div>
+        <div class="scene" role="img"
+          aria-label="The AirBridge window: this PC in the middle, two other PCs, an iPhone and an Android phone around it, and a notification that a folder was sent">
+          <div class="win11" aria-hidden="true">
+            <div class="cap"><img src="icon.png" width="16" height="16" alt=""><span>AirBridge LAN</span><i><svg
+                  width="10" height="10">
+                  <path d="M0 5h10" stroke="currentColor" />
+                </svg></i><i><svg width="10" height="10">
+                  <rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" />
+                </svg></i><i><svg width="10" height="10">
+                  <path d="M0 0l10 10M10 0L0 10" stroke="currentColor" />
+                </svg></i></div>
+            <div class="rail"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="12" rx="1.5" />
+                <path d="M9 20h6M12 16v4" />
+              </svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5" />
+              </svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 4v10M8 10.5l4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+              </svg><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" />
+              </svg></div>
+            <div class="page">
+              <div class="h"><b>Transfer Hub</b><span class="pill">Transfer Mode Active</span></div>
+              <svg class="radar" viewBox="0 0 520 344">
+                <g fill="none" stroke="var(--accent)" stroke-width="1.4">
+                  <circle class="pulse" cx="260" cy="170" r="165" />
+                  <circle class="pulse" cx="260" cy="170" r="165" />
+                  <circle class="pulse" cx="260" cy="170" r="165" />
+                </g>
+                <ellipse cx="260" cy="170" rx="172" ry="112" fill="none" stroke="var(--edge)" stroke-dasharray="2 6" />
+                <circle cx="260" cy="170" r="52" fill="var(--accent)" opacity=".12" />
+                <circle cx="260" cy="170" r="32" fill="var(--accent)" />
+                <g transform="translate(246 156)" fill="none" stroke="var(--on)" stroke-width="2"
+                  stroke-linecap="round">
+                  <rect width="28" height="19" rx="2" />
+                  <path d="M8 26h12M14 19v7" />
+                </g>
+                <g>
+                  <circle cx="88" cy="170" r="23" fill="var(--accent)" />
+                  <circle class="run" cx="88" cy="170" r="28" fill="none" stroke="var(--accent)" stroke-width="3"
+                    transform="rotate(-90 88 170)" /><text x="88" y="175.5"
+                    style="fill:var(--on);font-size:15px;font-weight:600">SP</text><text x="88" y="216"
+                    style="font-size:13px;font-weight:600">Studio-PC</text><text class="c" x="88" y="231">1 Gbps
+                    Ethernet</text>
+                  <g transform="translate(99 179)">
+                    <circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)" />
+                    <g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4">
+                      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+                      <path d="M9 20h6M12 16v4" />
+                    </g>
+                  </g>
+                </g>
+                <g>
+                  <circle cx="432" cy="170" r="23" fill="var(--accent)" /><text x="432" y="175.5"
+                    style="fill:var(--on);font-size:15px;font-weight:600">LA</text><text x="432" y="216"
+                    style="font-size:13px;font-weight:600">Laptop</text><text class="c" x="432" y="231">1 Gbps
+                    Ethernet</text>
+                  <g transform="translate(443 179)">
+                    <circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)" />
+                    <g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4">
+                      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+                      <path d="M9 20h6M12 16v4" />
+                    </g>
+                  </g>
+                </g>
+                <g>
+                  <circle cx="174" cy="48" r="23" fill="var(--accent)" /><text x="174" y="53.5"
+                    style="fill:var(--on);font-size:15px;font-weight:600">IP</text><text x="174" y="94"
+                    style="font-size:13px;font-weight:600">iPhone</text><text class="c" x="174" y="109">Page of this
+                    PC</text>
+                  <g transform="translate(185 57)">
+                    <circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)" />
+                    <g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4">
+                      <rect x="7" y="2.5" width="10" height="19" rx="2" />
+                      <path d="M11 18.5h2" />
+                    </g>
+                  </g>
+                </g>
+                <g>
+                  <circle cx="346" cy="262" r="23" fill="var(--accent)" /><text x="346" y="267.5"
+                    style="fill:var(--on);font-size:15px;font-weight:600">P9</text><text x="346" y="308"
+                    style="font-size:13px;font-weight:600">Pixel 9</text><text class="c" x="346" y="323">Quick
+                    Share</text>
+                  <g transform="translate(357 271)">
+                    <circle cx="8" cy="8" r="9.5" fill="var(--layer)" stroke="var(--edge)" />
+                    <g transform="translate(2 2) scale(.5)" fill="none" stroke="var(--ink)" stroke-width="2.4">
+                      <rect x="7" y="2.5" width="10" height="19" rx="2" />
+                      <path d="M11 18.5h2" />
+                    </g>
+                  </g>
+                </g>
+              </svg>
+              <div class="link"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 7v4a4 4 0 0 0 4 4h8a4 4 0 0 1 4 4v1M2 3h4v4H2z" />
+                </svg>
+                <div><b>1 Gbps Ethernet</b><small>Ethernet, 192.168.137.21</small></div>
+                <div style="flex:none;text-align:right"><b>about 118 MB/s</b><small>possible file speed</small></div>
+              </div>
+            </div>
+          </div>
+          <div class="toast" aria-hidden="true">
+            <div class="a"><img src="icon.png" width="16" height="16" alt="">AirBridge LAN</div><b>Sent to
+              Studio-PC</b>Wedding (1,204 files)<br>38.6 GB in 05:31
+          </div>
+        </div>
       </div>
+    </section>
+
+    <style>
+      .tabs {
+        display: flex;
+        gap: 4px;
+        margin-top: 24px;
+        border-bottom: 1px solid var(--edge);
+        overflow-x: auto
+      }
+
+      .tabs button {
+        flex: none;
+        appearance: none;
+        border: 0;
+        background: none;
+        color: var(--soft);
+        font: inherit;
+        font-weight: 600;
+        padding: 12px 14px;
+        min-height: 46px;
+        cursor: pointer;
+        position: relative;
+        white-space: nowrap
+      }
+
+      .tabs button[aria-selected=true] {
+        color: var(--ink)
+      }
+
+      .tabs button[aria-selected=true]::after {
+        content: "";
+        position: absolute;
+        left: 14px;
+        right: 14px;
+        bottom: 0;
+        height: 3px;
+        border-radius: 2px;
+        background: var(--accent)
+      }
+
+      .tab {
+        background: var(--layer);
+        border: 1px solid var(--line);
+        border-top: 0;
+        border-radius: 0 0 4px 4px;
+        padding: 26px clamp(18px, 3vw, 32px)
+      }
+
+      .tab:not([hidden]) {
+        display: grid;
+        grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+        gap: 24px 48px
+      }
+
+      .tab ol {
+        margin: 0;
+        padding-left: 1.3em;
+        display: grid;
+        gap: 10px
+      }
+
+      .tab ol::marker {
+        font-weight: 600
+      }
+
+      .tab aside {
+        color: var(--soft);
+        font-size: 15px;
+        border-left: 3px solid var(--accent);
+        padding-left: 16px;
+        align-self: start
+      }
+
+      @media(max-width:700px) {
+        .tab:not([hidden]) {
+          grid-template-columns: minmax(0, 1fr)
+        }
+      }
+    </style>
+    <section id="phones">
+      <div class="wrap">
+        <h2>Works with the phone you have</h2>
+        <p>In the same Wi-Fi, or without one: Android phones find the PC over Bluetooth, and iPhones can join a direct
+          link. You accept every transfer on the receiving side.</p>
+        <div class="tabs" role="tablist" aria-label="Kind of phone">
+          <button role="tab" id="t1" aria-controls="p1" aria-selected="true">iPhone and iPad</button><button role="tab"
+            id="t2" aria-controls="p2" aria-selected="false" tabindex="-1">Android and Samsung</button><button
+            role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1">Any device with LocalSend</button>
+        </div>
+        <div class="tab" role="tabpanel" id="p1" aria-labelledby="t1">
+          <ol>
+            <li>In AirBridge, choose “iPhone or any phone”, then “Show the code”.</li>
+            <li>Point the iPhone camera at it and tap the link.</li>
+            <li>Choose photos or files to send. What the PC sends you is on the same page, ready to download.</li>
+            <li>Not in the same Wi-Fi? Choose “Use a direct link” under the code. The PC then opens a small Wi-Fi for
+              the two.</li>
+          </ol>
+          <aside>No app needed. The page is on only while you use it, and it is not encrypted, so use it in your own
+            Wi-Fi. For encryption and the share menu, take LocalSend. AirDrop itself needs a direct Wi-Fi link that
+            normal Windows drivers do not offer. AirBridge does not replace your drivers.</aside>
+        </div>
+        <div class="tab" role="tabpanel" id="p2" aria-labelledby="t2" hidden>
+          <ol>
+            <li>Open a photo or file on the phone and choose Share, then Quick Share.</li>
+            <li>Tap the name of your PC.</li>
+            <li>Compare the four digits on both screens and accept.</li>
+          </ol>
+          <aside>Quick Share is already on the phone. To send from the PC, open Quick Share on the phone and make it
+            visible to everyone nearby; it then appears in AirBridge. With Bluetooth on, no common Wi-Fi is needed
+            (AirBridge offers to turn it on, and turns it off again afterwards): the two connect over Bluetooth and move
+            large files over a direct Wi-Fi link. Transfers are encrypted.</aside>
+        </div>
+        <div class="tab" role="tabpanel" id="p3" aria-labelledby="t3" hidden>
+          <ol>
+            <li>Install <a href="https://localsend.org/">LocalSend</a> on the phone, Mac or Linux PC. It is free and
+              open source.</li>
+            <li>Open it. The device appears in AirBridge, and your PC appears there.</li>
+            <li>Send either way. AirBridge can remember the device, so you are not asked again.</li>
+          </ol>
+          <aside>The best choice for every day on an iPhone: it sits in the share menu, transfers are encrypted, and
+            devices prove who they are.</aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="chg" id="finding">
+      <div class="wrap">
+        <h2>Finds the other PC by itself</h2>
+        <p>Install AirBridge on both PCs and open it. They appear on each other’s screen, usually within a few seconds.
+        </p>
+        <div class="stack">
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7v4a4 4 0 0 0 4 4h8a4 4 0 0 1 4 4v1M2 3h4v4H2z" />
+            </svg>
+            <div>
+              <h3>Cable, Wi-Fi or both</h3>
+              <p>AirBridge listens on every network adapter. One PC can be on the cable and the other on the Wi-Fi of
+                the same router.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="12" rx="1.5" />
+              <path d="M9 20h6M12 16v4" />
+            </svg>
+            <div>
+              <h3>Routers that stay silent</h3>
+              <p>Some routers swallow the announcements between their own devices. AirBridge then asks each neighbour
+                directly.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="1.5" />
+              <path d="M3 9.3h18M3 14.6h18M9 4v5.3M15 9.3v5.3M9 14.6V20" />
+            </svg>
+            <div>
+              <h3>A firewall in the way</h3>
+              <p>AirBridge tests the way to each PC before you send. If one PC lets nothing in, it connects to the other
+                one instead.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <style>
+      .speed .box {
+        background: var(--layer);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: clamp(18px, 3vw, 32px);
+        margin-top: 24px
+      }
+
+      .speed .in {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 8px 32px;
+        align-items: center
+      }
+
+      .speed output {
+        font: 600 clamp(30px, 4vw, 44px)/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+        min-width: 4.6em
+      }
+
+      .speed input {
+        width: 100%;
+        height: 44px;
+        accent-color: var(--accent);
+        margin: 0
+      }
+
+      .speed ul {
+        list-style: none;
+        padding: 0;
+        margin: 22px 0 0;
+        display: grid;
+        gap: 18px
+      }
+
+      .speed li {
+        display: grid;
+        grid-template-columns: 260px minmax(0, 1fr) 120px;
+        gap: 4px 20px;
+        align-items: center
+      }
+
+      .speed li b {
+        display: block;
+        font-weight: 600
+      }
+
+      .speed li small {
+        font-size: 14px;
+        color: var(--soft)
+      }
+
+      .speed .bar {
+        height: 6px;
+        background: color-mix(in srgb, var(--ink) 12%, transparent);
+        border-radius: 3px
+      }
+
+      .speed .bar i {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+        border-radius: 3px;
+        transition: width .25s
+      }
+
+      .speed .t {
+        font-size: 18px;
+        font-weight: 600;
+        text-align: right;
+        font-variant-numeric: tabular-nums
+      }
+
+      .speed .note {
+        color: var(--soft);
+        font-size: 15px;
+        margin-top: 24px
+      }
+
+      @media(max-width:760px) {
+        .speed .in {
+          grid-template-columns: minmax(0, 1fr)
+        }
+
+        .speed li {
+          grid-template-columns: minmax(0, 1fr) auto
+        }
+
+        .speed .bar {
+          grid-column: 1/-1;
+          grid-row: 2
+        }
+      }
+    </style>
+    <section class="speed" id="speed">
+      <div class="wrap">
+        <h2>How long will it take?</h2>
+        <p>Move the slider to the amount you want to copy. The times are the best each link can do; slow drives take
+          longer.</p>
+        <div class="box">
+          <div class="in"><output for="gb" id="gbOut">50 GB</output><input type="range" id="gb" min="0" max="100"
+              value="55" aria-label="Amount of data"></div>
+          <ul id="bars"></ul>
+          <p class="note">Both ends of a cable run at the speed of the slower one: a 100 Mbps USB network adapter on one
+            PC holds back the other. AirBridge tells you when that is the case. A USB4 or Thunderbolt cable between two
+            PCs that both have such a port appears in Windows as a 20 Gbps network. An ordinary USB-C or USB-A cable
+            cannot join two PCs.</p>
+        </div>
+      </div>
+    </section>
+
+    <style>
+      .half {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px;
+        margin-top: 24px
+      }
+
+      @media(max-width:760px) {
+        .half {
+          grid-template-columns: minmax(0, 1fr)
+        }
+      }
+
+      kbd {
+        font: 600 13px/1 inherit;
+        font-family: inherit;
+        border: 1px solid var(--edge);
+        border-bottom-width: 2px;
+        border-radius: 4px;
+        padding: 2px 6px;
+        background: var(--sub)
+      }
+    </style>
+    <section>
+      <div class="wrap">
+        <h2>There when you need it, quiet when you don't</h2>
+        <p>AirBridge waits next to the clock. While it is hidden, it stops everything that draws or ticks, gives memory
+          back and runs in Windows' efficiency mode.</p>
+        <div class="half">
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="6" width="19" height="12" rx="1.5" />
+              <path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10" />
+            </svg>
+            <div>
+              <h3>Quick panel</h3>
+              <p><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> or a click on the icon next to the clock.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4" />
+            </svg>
+            <div>
+              <h3>Notifications</h3>
+              <p>Accept a transfer right from the notification, follow its progress there, and see when it has arrived
+                or failed.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 3l5.5 15 2.2-6.3L19 9.5z" />
+            </svg>
+            <div>
+              <h3>Right-click and Share</h3>
+              <p>“Send with AirBridge” lists your devices right in File Explorer. In the Share window of Windows 11 it
+                is there too.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 4v10M8 10.5l4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+            </svg>
+            <div>
+              <h3>Drag and drop</h3>
+              <p>Drop onto a device, or onto a small window that stays on top.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="4.5" width="12" height="16" rx="1.5" />
+              <path d="M9.5 3h5v3h-5zM9.5 11h5M9.5 15h5" />
+            </svg>
+            <div>
+              <h3>Paste</h3>
+              <p><kbd>Ctrl</kbd> + <kbd>V</kbd> sends copied files, a screenshot, a link or text.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5" />
+            </svg>
+            <div>
+              <h3>Resume</h3>
+              <p>Cable pulled out? Between PCs only the missing parts are sent again.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path
+                d="M3 6.5A1.5 1.5 0 0 1 4.500 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z" />
+            </svg>
+            <div>
+              <h3>Huge folders</h3>
+              <p>Hundreds of thousands of files in one go. Files that are locked are left out and listed; the rest
+                arrives.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v8M7 6a8 8 0 1 0 10 0" />
+            </svg>
+            <div>
+              <h3>Ready at start</h3>
+              <p>It can start with Windows, hidden, so the other PC finds this one at any time.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <style>
+      .st {
+        font-size: 15px;
+        text-align: right;
+        color: var(--soft);
+        max-width: 34ch
+      }
+
+      .st b {
+        display: block;
+        color: var(--ink)
+      }
+
+      @media(max-width:700px) {
+        .chg .card {
+          flex-wrap: wrap
+        }
+
+        .chg .card>div:nth-of-type(1) {
+          flex: 1 1 70%
+        }
+
+        .st {
+          flex-basis: 100% !important;
+          text-align: left;
+          padding-left: 38px;
+          max-width: none
+        }
+      }
+    </style>
+    <section class="chg" id="windows">
+      <div class="wrap">
+        <h2>Windows stays as it is</h2>
+        <p>Setup offers to allow AirBridge in Windows Firewall. With that, sending and receiving changes nothing else in
+          Windows, and no permission question appears.</p>
+        <div class="stack">
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="1.5" />
+              <path d="M3 9.3h18M3 14.6h18M9 4v5.3M15 9.3v5.3M9 14.6V20" />
+            </svg>
+            <div>
+              <h3>Windows Firewall</h3>
+              <p>Stays on. Two rules let AirBridge receive, only from networks this PC is directly connected to.</p>
+            </div>
+            <div class="st" style="flex:none"><b>To undo it</b>a switch in Settings, or uninstall</div>
+          </div>
+        </div>
+        <p style="margin-top:22px">Prefer no lasting rule? Leave the option out. Transfer Mode then asks for permission,
+          makes three temporary changes, writes down the old values first, and restores them when you stop, quit, sign
+          out or leave it idle. After a crash, a small helper restores them by itself.</p>
+        <div class="stack">
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7v4a4 4 0 0 0 4 4h8a4 4 0 0 1 4 4v1M2 3h4v4H2z" />
+            </svg>
+            <div>
+              <h3>Address of the network adapter</h3>
+              <p>A private address, only if the cable has none</p>
+            </div>
+            <div class="st" style="flex:none"><b>Afterwards</b>your address again</div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="12" rx="1.5" />
+              <path d="M9 20h6M12 16v4" />
+            </svg>
+            <div>
+              <h3>Network profile</h3>
+              <p>Private, so Windows lets the two PCs talk</p>
+            </div>
+            <div class="st" style="flex:none"><b>Afterwards</b>Public or Private, as it was</div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="1.5" />
+              <path d="M3 9.3h18M3 14.6h18M9 4v5.3M15 9.3v5.3M9 14.6V20" />
+            </svg>
+            <div>
+              <h3>Firewall rules</h3>
+              <p>For this app and your local networks only</p>
+            </div>
+            <div class="st" style="flex:none"><b>Afterwards</b>rules removed</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <style>
+      details {
+        background: var(--layer);
+        border: 1px solid var(--line);
+        border-radius: 4px
+      }
+
+      summary {
+        cursor: pointer;
+        padding: 15px 18px;
+        font-weight: 600;
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        align-items: center;
+        list-style: none
+      }
+
+      summary::-webkit-details-marker {
+        display: none
+      }
+
+      summary::after {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border: solid var(--soft);
+        border-width: 0 1.5px 1.5px 0;
+        transform: rotate(45deg);
+        margin: -4px 4px 0 0;
+        flex: none;
+        transition: transform .15s
+      }
+
+      details[open] summary::after {
+        transform: rotate(225deg);
+        margin-top: 4px
+      }
+
+      details p {
+        padding: 14px 18px 18px;
+        border-top: 1px solid var(--line);
+        color: var(--soft);
+        max-width: none
+      }
+    </style>
+    <section id="security">
+      <div class="wrap">
+        <h2>Closed to strangers</h2>
+        <div class="half">
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v8M7 6a8 8 0 1 0 10 0" />
+            </svg>
+            <div>
+              <h3>One switch closes it</h3>
+              <p>Turn Transfer Mode off, and no port is open and the PC cannot be found. In a cafe that is a good idea.
+              </p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12.5l5 5L20 6.5" />
+            </svg>
+            <div>
+              <h3>You decide</h3>
+              <p>PCs and Android phones show the same code on both screens. Remember a device, or accept remembered ones
+                only.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="10.5" width="14" height="10" rx="1.5" />
+              <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+            </svg>
+            <div>
+              <h3>Encrypted</h3>
+              <p>Between PCs, with LocalSend and with Quick Share. Only the page for phones without an app is not, and
+                it says so.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+            </svg>
+            <div>
+              <h3>Normal rights</h3>
+              <p>The app runs without administrator rights. Only the settings above need more, and a small helper does
+                just those.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" />
+            </svg>
+            <div>
+              <h3>Windows checks what arrives</h3>
+              <p>Received files are marked, so SmartScreen and Office Protected View do their job.</p>
+            </div>
+          </div>
+          <div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 11.5L12 4l9 7.5M5.5 10v10h13V10" />
+            </svg>
+            <div>
+              <h3>Nothing leaves your network</h3>
+              <p>No account, no telemetry, no cloud. The activity log is encrypted and stays on your PC.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section style="padding-top:0">
+      <div class="wrap">
+        <h2>Use it well</h2>
+        <p>Accept only what you expect, use a network you trust, and turn Transfer Mode off in public places. The <a
+            href="guidelines.html">guidelines</a> have the details, and the <a href="privacy.html">privacy policy</a>
+          says what AirBridge stores.</p>
+      </div>
+    </section>
+
+    <section style="padding-top:0">
+      <div class="wrap">
+        <h2>Questions</h2>
+        <div class="stack">
+          <details>
+            <summary>Do both PCs need AirBridge?</summary>
+            <p>For cable speed, resuming and checksums, yes. A PC, Mac or phone with LocalSend works too, but without
+              resuming or checksums.</p>
+          </details>
+          <details>
+            <summary>The other device does not show up</summary>
+            <p>Both PCs need AirBridge, installed with the firewall option, and Transfer Mode on. If another antivirus
+              is installed, allow AirBridge in it as well. Guest and office Wi-Fi often keep devices apart; a cable or
+              your own router solves that. You can also add a device by its address.</p>
+          </details>
+          <details>
+            <summary>Is this AirDrop, Quick Share or Nearby Sharing?</summary>
+            <p>AirBridge speaks Quick Share with Android phones. iPhones use the page behind the QR code or LocalSend,
+              not AirDrop. Nearby Sharing of Windows only joins two Windows PCs; AirBridge on both does that with a
+              cable at full speed, with resuming and checksums.</p>
+          </details>
+          <details>
+            <summary>Does a USB-C network adapter work?</summary>
+            <p>Yes. One PC can use its own network socket and the other a USB-C adapter with one, joined by a network
+              cable, without a router. Look for an adapter with 1000 Mbps (Gigabit): many small ones with USB sockets
+              only have 100 Mbps, which is about 12 MB per second.</p>
+          </details>
+          <details>
+            <summary>Why is my Wi-Fi slow?</summary>
+            <p>Through a router every byte goes over the air twice, and on 2.4 GHz a link may run at 72 Mbps or less.
+              Use the 5 or 6 GHz network, or a cable.</p>
+          </details>
+          <details>
+            <summary>Windows says “Windows protected your PC”</summary>
+            <p>SmartScreen shows this for programs without a code-signing certificate that few people have downloaded.
+              Download it only from this page or from <a href="https://github.com/SaurabhArt111/AirBridgeLAN/releases"
+                target="_blank" rel="noopener">GitHub</a>, where the SHA-256 checksum is shown next to the file, before
+              you choose “Run anyway”.</p>
+          </details>
+          <details>
+            <summary>How do I remove it?</summary>
+            <p>Settings, Apps, AirBridge LAN, Uninstall. The right-click entry, the entry in the Share window and the
+              firewall rules go with it. Settings and the activity log stay in the folder
+              <b>%LOCALAPPDATA%\AirBridge</b>; delete it if you do not want them any more.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <style>
+      .oss {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 28px 48px;
+        margin-top: 26px
+      }
+
+      .oss h3 {
+        margin-bottom: 6px
+      }
+
+      .oss ul {
+        list-style: none;
+        margin: 0;
+        padding: 0
+      }
+
+      .oss li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 2px 16px;
+        padding: 12px 0;
+        border-top: 1px solid var(--edge)
+      }
+
+      .oss li a {
+        font-weight: 600;
+        justify-self: start
+      }
+
+      .oss li span {
+        grid-row: 2;
+        color: var(--soft);
+        font-size: 15px
+      }
+
+      .oss li small {
+        color: var(--soft);
+        font-size: 14px
+      }
+
+      @media(max-width:760px) {
+        .oss {
+          grid-template-columns: minmax(0, 1fr)
+        }
+      }
+    </style>
+    <section id="open-source">
+      <div class="wrap">
+        <h2>Thanks to open source</h2>
+        <p>AirBridge’s own code is on <a href="https://github.com/SaurabhArt111/AirBridgeLAN" target="_blank"
+            rel="noopener">GitHub</a>. It stands on the work of these projects.</p>
+        <div class="oss">
+          <div>
+            <h3>Inside AirBridge</h3>
+            <ul>
+              <li><a href="https://github.com/dotnet/runtime" target="_blank" rel="noopener">.NET 10</a><span>The
+                  platform the app runs on</span><small>MIT</small></li>
+              <li><a href="https://github.com/microsoft/WindowsAppSDK" target="_blank" rel="noopener">Windows App SDK
+                  and WinUI 3</a><span>The Windows 11 user interface</span><small>Microsoft</small></li>
+              <li><a href="https://github.com/CommunityToolkit/dotnet" target="_blank" rel="noopener">MVVM
+                  Toolkit</a><span>Connects the interface to the engine</span><small>MIT</small></li>
+              <li><a href="https://github.com/dotnet/efcore" target="_blank"
+                  rel="noopener">Microsoft.Data.Sqlite</a><span>Access to the activity log</span><small>MIT</small></li>
+              <li><a href="https://github.com/utelle/SQLite3MultipleCiphers" target="_blank" rel="noopener">SQLite3
+                  Multiple Ciphers</a><span>Encrypts the activity log</span><small>MIT</small></li>
+              <li><a href="https://github.com/ericsink/SQLitePCL.raw" target="_blank"
+                  rel="noopener">SQLitePCLRaw</a><span>Link between .NET and SQLite</span><small>Apache 2.0</small></li>
+              <li><a href="https://jrsoftware.org/isinfo.php" target="_blank" rel="noopener">Inno Setup</a><span>Builds
+                  the setup file</span><small>Inno Setup License</small></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Helped me understand how it works</h3>
+            <ul>
+              <li><a href="https://github.com/localsend/localsend" target="_blank" rel="noopener">LocalSend</a><span>Its
+                  app and <a href="https://github.com/localsend/protocol" target="_blank" rel="noopener">published
+                    protocol</a>: exchange with phones, Macs and Linux, and ideas for finding
+                  devices</span><small>Apache 2.0</small></li>
+              <li><a href="https://github.com/google/nearby" target="_blank" rel="noopener">Google
+                  Nearby</a><span>Message formats of Quick Share</span><small>Apache 2.0</small></li>
+              <li><a href="https://github.com/google/ukey2" target="_blank" rel="noopener">UKEY2</a><span>The key
+                  exchange of Quick Share</span><small>Apache 2.0</small></li>
+              <li><a href="https://github.com/grishka/NearDrop" target="_blank" rel="noopener">NearDrop</a><span>A clear
+                  description of the Quick Share protocol</span><small>Unlicense</small></li>
+            </ul>
+            <p style="color:var(--soft);font-size:15px;margin-top:16px">The Quick Share and LocalSend support in
+              AirBridge was written new from these public descriptions. I also looked at other open-source sharing apps
+              for ideas; none of their code is in AirBridge.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <style>
+      .dl .box {
+        display: grid;
+        grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+        gap: 28px 56px;
+        align-items: center;
+        background: var(--tint);
+        border-radius: 8px;
+        padding: clamp(24px, 4vw, 44px)
+      }
+
+      .dl .btn {
+        margin-top: 20px;
+        font-size: 17px;
+        min-height: 50px
+      }
+
+      .dl ul {
+        margin: 0;
+        padding-left: 1.1em;
+        display: grid;
+        gap: 8px
+      }
+
+      .dl code {
+        font: 13px/1.4 Consolas, monospace;
+        overflow-wrap: anywhere
+      }
+
+      @media(max-width:760px) {
+        .dl .box {
+          grid-template-columns: minmax(0, 1fr)
+        }
+      }
+    </style>
+    <section class="dl" id="download" style="padding-top:0">
+      <div class="wrap">
+        <div class="box">
+          <div>
+            <h2>Download AirBridge LAN</h2>
+            <a class="btn main" id="get"
+              href="https://github.com/SaurabhArt111/AirBridgeLAN/releases/download/setup.exe/AirBridgeLAN-Setup-x64.exe">Download
+              the setup (x64)</a>
+            <p style="margin-top:12px">Newest version, about 53 MB, from GitHub</p>
+            <p style="margin-top:4px"><a href="https://github.com/SaurabhArt111/AirBridgeLAN/releases" target="_blank"
+                rel="noopener">All versions and checksums</a></p>
+          </div>
+          <ul>
+            <li>Windows 10 version 1809 or later, or Windows 11</li>
+            <li>Intel or AMD processor, 64 bit</li>
+            <li>Nothing else to install: everything it needs is inside</li>
+            <li>Install it on both PCs</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <nav aria-label="More"><a href="https://saurabhart111.github.io/">Portfolio</a><a href="privacy.html">Privacy
+          policy</a><a href="guidelines.html">Guidelines</a><a href="./#open-source">Open source</a><a
+          href="https://github.com/SaurabhArt111/AirBridgeLAN" target="_blank" rel="noopener">Source code</a></nav>
+      © 2027 Saurabh Maurya. iPhone, iPad, Mac and AirDrop are trademarks of Apple Inc., Windows of Microsoft, Android
+      and Quick Share of Google. AirBridge is an independent program and not affiliated with them.
     </div>
-    <div class="toast" aria-hidden="true"><div class="a"><img src="icon.png" width="16" height="16" alt="">AirBridge LAN</div><b>Sent to Studio-PC</b>Wedding (1,204 files)<br>38.6 GB in 05:31</div>
-  </div>
-</div></section>
+  </footer>
 
-<style>
-.tabs{display:flex;gap:4px;margin-top:24px;border-bottom:1px solid var(--edge);overflow-x:auto}
-.tabs button{flex:none;appearance:none;border:0;background:none;color:var(--soft);font:inherit;font-weight:600;padding:12px 14px;min-height:46px;cursor:pointer;position:relative;white-space:nowrap}
-.tabs button[aria-selected=true]{color:var(--ink)}.tabs button[aria-selected=true]::after{content:"";position:absolute;left:14px;right:14px;bottom:0;height:3px;border-radius:2px;background:var(--accent)}
-.tab{background:var(--layer);border:1px solid var(--line);border-top:0;border-radius:0 0 4px 4px;padding:26px clamp(18px,3vw,32px)}
-.tab:not([hidden]){display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px 48px}
-.tab ol{margin:0;padding-left:1.3em;display:grid;gap:10px}.tab ol::marker{font-weight:600}.tab aside{color:var(--soft);font-size:15px;border-left:3px solid var(--accent);padding-left:16px;align-self:start}
-@media(max-width:700px){.tab:not([hidden]){grid-template-columns:minmax(0,1fr)}}
-</style>
-<section id="phones"><div class="wrap">
-  <h2>Works with the phone you have</h2>
-  <p>In the same Wi-Fi, or without one: Android phones find the PC over Bluetooth, and iPhones can join a direct link. You accept every transfer on the receiving side.</p>
-  <div class="tabs" role="tablist" aria-label="Kind of phone">
-    <button role="tab" id="t1" aria-controls="p1" aria-selected="true">iPhone and iPad</button><button role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1">Android and Samsung</button><button role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1">Any device with LocalSend</button>
-  </div>
-  <div class="tab" role="tabpanel" id="p1" aria-labelledby="t1"><ol><li>In AirBridge, choose “iPhone or any phone”, then “Show the code”.</li><li>Point the iPhone camera at it and tap the link.</li><li>Choose photos or files to send. What the PC sends you is on the same page, ready to download.</li><li>Not in the same Wi-Fi? Choose “Use a direct link” under the code. The PC then opens a small Wi-Fi for the two.</li></ol><aside>No app needed. The page is on only while you use it, and it is not encrypted, so use it in your own Wi-Fi. For encryption and the share menu, take LocalSend. AirDrop itself needs a direct Wi-Fi link that normal Windows drivers do not offer. AirBridge does not replace your drivers.</aside></div>
-  <div class="tab" role="tabpanel" id="p2" aria-labelledby="t2" hidden><ol><li>Open a photo or file on the phone and choose Share, then Quick Share.</li><li>Tap the name of your PC.</li><li>Compare the four digits on both screens and accept.</li></ol><aside>Quick Share is already on the phone. To send from the PC, open Quick Share on the phone and make it visible to everyone nearby; it then appears in AirBridge. With Bluetooth on, no common Wi-Fi is needed: the two connect over Bluetooth and move large files over a direct Wi-Fi link. Transfers are encrypted.</aside></div>
-  <div class="tab" role="tabpanel" id="p3" aria-labelledby="t3" hidden><ol><li>Install <a href="https://localsend.org/">LocalSend</a> on the phone, Mac or Linux PC. It is free and open source.</li><li>Open it. The device appears in AirBridge, and your PC appears there.</li><li>Send either way. AirBridge can remember the device, so you are not asked again.</li></ol><aside>The best choice for every day on an iPhone: it sits in the share menu, transfers are encrypted, and devices prove who they are.</aside></div>
-</div></section>
+  <script>
+    {
+      // Payload rate = link rate minus Ethernet, IP, TCP and TLS overhead (about 6 %).
+      const links = [["100 Mbps Ethernet", "old port, or a damaged cable", 11.75], ["1 Gbps Ethernet", "most PCs, Cat 5e cable", 117.5], ["2.5 Gbps Ethernet", "newer PCs and USB adapters", 293.75], ["10 Gbps Ethernet", "workstations, Cat 6A cable", 1175]];
+      const gb = document.getElementById("gb"), out = document.getElementById("gbOut"), bars = document.getElementById("bars");
+      bars.innerHTML = links.map(l => `<li><span><b>${l[0]}</b><small>${l[1]}, ${Math.round(l[2]).toLocaleString("en")} MB/s</small></span><span class="bar"><i></i></span><span class="t"></span></li>`).join("");
+      const time = x => { const s = Math.round(x); return s < 60 ? `${Math.max(1, s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, "0")} min` };
+      const draw = () => {
+        const v = 10 ** (gb.value / 100 * 3.3), n = v < 10 ? Math.round(v) : v < 100 ? Math.round(v / 5) * 5 : Math.round(v / 50) * 50;         // 1 GB ... 2 TB, finer steps for small amounts
+        out.textContent = n >= 1000 ? `${n / 1000} TB` : `${n} GB`; gb.setAttribute("aria-valuetext", out.textContent);
+        const s = links.map(l => n * 1000 / l[2]);
+        [...bars.children].forEach((li, i) => { li.querySelector("i").style.width = Math.max(1, s[i] / s[0] * 100) + "%"; li.querySelector(".t").textContent = time(s[i]) });
+      };
+      gb.addEventListener("input", draw); draw();
 
-<section class="chg" id="finding"><div class="wrap">
-  <h2>Finds the other PC by itself</h2>
-  <p>Install AirBridge on both PCs and open it. They appear on each other’s screen, usually within a few seconds.</p>
-  <div class="stack"><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7v4a4 4 0 0 0 4 4h8a4 4 0 0 1 4 4v1M2 3h4v4H2z"/></svg><div><h3>Cable, Wi-Fi or both</h3><p>AirBridge listens on every network adapter. One PC can be on the cable and the other on the Wi-Fi of the same router.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></svg><div><h3>Routers that stay silent</h3><p>Some routers swallow the announcements between their own devices. AirBridge then asks each neighbour directly.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9.3h18M3 14.6h18M9 4v5.3M15 9.3v5.3M9 14.6V20"/></svg><div><h3>A firewall in the way</h3><p>AirBridge tests the way to each PC before you send, and says on which PC something has to be allowed.</p></div></div></div>
-</div></section>
-
-<style>
-.speed .box{background:var(--layer);border:1px solid var(--line);border-radius:4px;padding:clamp(18px,3vw,32px);margin-top:24px}
-.speed .in{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 32px;align-items:center}
-.speed output{font:600 clamp(30px,4vw,44px)/1.1 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;min-width:4.6em}
-.speed input{width:100%;height:44px;accent-color:var(--accent);margin:0}
-.speed ul{list-style:none;padding:0;margin:22px 0 0;display:grid;gap:18px}
-.speed li{display:grid;grid-template-columns:260px minmax(0,1fr) 120px;gap:4px 20px;align-items:center}
-.speed li b{display:block;font-weight:600}.speed li small{font-size:14px;color:var(--soft)}
-.speed .bar{height:6px;background:color-mix(in srgb,var(--ink) 12%,transparent);border-radius:3px}.speed .bar i{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .25s}
-.speed .t{font-size:18px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
-.speed .note{color:var(--soft);font-size:15px;margin-top:24px}
-@media(max-width:760px){.speed .in{grid-template-columns:minmax(0,1fr)}.speed li{grid-template-columns:minmax(0,1fr) auto}.speed .bar{grid-column:1/-1;grid-row:2}}
-</style>
-<section class="speed" id="speed"><div class="wrap">
-  <h2>How long will it take?</h2>
-  <p>Move the slider to the amount you want to copy. The times are the best each link can do; slow drives take longer.</p>
-  <div class="box">
-    <div class="in"><output for="gb" id="gbOut">50 GB</output><input type="range" id="gb" min="0" max="100" value="55" aria-label="Amount of data"></div>
-    <ul id="bars"></ul>
-    <p class="note">Both ends of a cable run at the speed of the slower one: a 100 Mbps USB network adapter on one PC holds back the other. AirBridge tells you when that is the case. A USB4 or Thunderbolt cable between two PCs that both have such a port appears in Windows as a 20 Gbps network. An ordinary USB-C or USB-A cable cannot join two PCs.</p>
-  </div>
-</div></section>
-
-<style>.half{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:24px}@media(max-width:760px){.half{grid-template-columns:minmax(0,1fr)}}kbd{font:600 13px/1 inherit;font-family:inherit;border:1px solid var(--edge);border-bottom-width:2px;border-radius:4px;padding:2px 6px;background:var(--sub)}</style>
-<section><div class="wrap">
-  <h2>There when you need it, quiet when you don't</h2>
-  <p>AirBridge waits next to the clock. While it is hidden, it stops everything that draws or ticks, gives memory back and runs in Windows' efficiency mode.</p>
-  <div class="half"><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="1.5"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/></svg><div><h3>Quick panel</h3><p><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> or a click on the icon next to the clock.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></svg><div><h3>Notifications</h3><p>Accept a transfer right from the notification, follow its progress there, and see when it has arrived or failed.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l5.5 15 2.2-6.3L19 9.5z"/></svg><div><h3>Right-click and Share</h3><p>“Send with AirBridge” in File Explorer, and AirBridge in the Share window of Windows 11.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10M8 10.5l4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><div><h3>Drag and drop</h3><p>Drop onto a device, or onto a small window that stays on top.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4.5" width="12" height="16" rx="1.5"/><path d="M9.5 3h5v3h-5zM9.5 11h5M9.5 15h5"/></svg><div><h3>Paste</h3><p><kbd>Ctrl</kbd> + <kbd>V</kbd> sends copied files, a screenshot, a link or text.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5"/></svg><div><h3>Resume</h3><p>Cable pulled out? Between PCs only the missing parts are sent again.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.500 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z"/></svg><div><h3>Huge folders</h3><p>Hundreds of thousands of files in one go. Files that are locked are left out and listed; the rest arrives.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8M7 6a8 8 0 1 0 10 0"/></svg><div><h3>Ready at start</h3><p>It can start with Windows, hidden, so the other PC finds this one at any time.</p></div></div></div>
-</div></section>
-
-<style>
-.st{font-size:15px;text-align:right;color:var(--soft);max-width:34ch}.st b{display:block;color:var(--ink)}
-@media(max-width:700px){.chg .card{flex-wrap:wrap}.chg .card>div:nth-of-type(1){flex:1 1 70%}.st{flex-basis:100%!important;text-align:left;padding-left:38px;max-width:none}}
-</style>
-<section class="chg" id="windows"><div class="wrap">
-  <h2>Windows stays as it is</h2>
-  <p>Setup offers to allow AirBridge in Windows Firewall. With that, sending and receiving changes nothing else in Windows, and no permission question appears.</p>
-  <div class="stack"><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9.3h18M3 14.6h18M9 4v5.3M15 9.3v5.3M9 14.6V20"/></svg><div><h3>Windows Firewall</h3><p>Stays on. Two rules let AirBridge receive, only from networks this PC is directly connected to.</p></div><div class="st" style="flex:none"><b>To undo it</b>a switch in Settings, or uninstall</div></div></div>
-  <p style="margin-top:22px">Prefer no lasting rule? Leave the option out. Transfer Mode then asks for permission, makes three temporary changes, writes down the old values first, and restores them when you stop, quit, sign out or leave it idle. After a crash, a small helper restores them by itself.</p>
-  <div class="stack"><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7v4a4 4 0 0 0 4 4h8a4 4 0 0 1 4 4v1M2 3h4v4H2z"/></svg><div><h3>Address of the network adapter</h3><p>A private address, only if the cable has none</p></div><div class="st" style="flex:none"><b>Afterwards</b>your address again</div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></svg><div><h3>Network profile</h3><p>Private, so Windows lets the two PCs talk</p></div><div class="st" style="flex:none"><b>Afterwards</b>Public or Private, as it was</div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9.3h18M3 14.6h18M9 4v5.3M15 9.3v5.3M9 14.6V20"/></svg><div><h3>Firewall rules</h3><p>For this app and your local networks only</p></div><div class="st" style="flex:none"><b>Afterwards</b>rules removed</div></div></div>
-</div></section>
-
-<style>
-details{background:var(--layer);border:1px solid var(--line);border-radius:4px}
-summary{cursor:pointer;padding:15px 18px;font-weight:600;display:flex;justify-content:space-between;gap:16px;align-items:center;list-style:none}summary::-webkit-details-marker{display:none}
-summary::after{content:"";width:8px;height:8px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-4px 4px 0 0;flex:none;transition:transform .15s}details[open] summary::after{transform:rotate(225deg);margin-top:4px}
-details p{padding:14px 18px 18px;border-top:1px solid var(--line);color:var(--soft);max-width:none}
-</style>
-<section id="security"><div class="wrap">
-  <h2>Closed to strangers</h2>
-  <div class="half"><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8M7 6a8 8 0 1 0 10 0"/></svg><div><h3>One switch closes it</h3><p>Turn Transfer Mode off, and no port is open and the PC cannot be found. In a cafe that is a good idea.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg><div><h3>You decide</h3><p>PCs and Android phones show the same code on both screens. Remember a device, or accept remembered ones only.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="1.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><div><h3>Encrypted</h3><p>Between PCs, with LocalSend and with Quick Share. Only the page for phones without an app is not, and it says so.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><div><h3>Normal rights</h3><p>The app runs without administrator rights. Only the settings above need more, and a small helper does just those.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg><div><h3>Windows checks what arrives</h3><p>Received files are marked, so SmartScreen and Office Protected View do their job.</p></div></div><div class="card"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5L12 4l9 7.5M5.5 10v10h13V10"/></svg><div><h3>Nothing leaves your network</h3><p>No account, no telemetry, no cloud. The activity log is encrypted and stays on your PC.</p></div></div></div>
-</div></section>
-
-<section style="padding-top:0"><div class="wrap">
-  <h2>Questions</h2>
-  <div class="stack">
-    <details><summary>Do both PCs need AirBridge?</summary><p>For cable speed, resuming and checksums, yes. A PC, Mac or phone with LocalSend works too, but without resuming or checksums.</p></details>
-    <details><summary>The other device does not show up</summary><p>Both PCs need AirBridge, installed with the firewall option, and Transfer Mode on. If another antivirus is installed, allow AirBridge in it as well. Guest and office Wi-Fi often keep devices apart; a cable or your own router solves that. You can also add a device by its address.</p></details>
-    <details><summary>Is this AirDrop, Quick Share or Nearby Sharing?</summary><p>AirBridge speaks Quick Share with Android phones. iPhones use the page behind the QR code or LocalSend, not AirDrop. Nearby Sharing of Windows only joins two Windows PCs; AirBridge on both does that with a cable at full speed, with resuming and checksums.</p></details>
-    <details><summary>Why is my Wi-Fi slow?</summary><p>Through a router every byte goes over the air twice, and on 2.4 GHz a link may run at 72 Mbps or less. Use the 5 or 6 GHz network, or a cable.</p></details>
-    <details><summary>Windows says “Windows protected your PC”</summary><p>SmartScreen shows this for programs without a code-signing certificate that few people have downloaded. Compare the checksum below with your file before you choose “Run anyway”.</p></details>
-    <details><summary>How do I remove it?</summary><p>Settings, Apps, AirBridge LAN, Uninstall. The right-click entry and the entry in the Share window go with it.</p></details>
-  </div>
-</div></section>
-
-<style>
-.dl .box{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px 56px;align-items:center;background:var(--tint);border-radius:8px;padding:clamp(24px,4vw,44px)}
-.dl .btn{margin-top:20px;font-size:17px;min-height:50px}.dl ul{margin:0;padding-left:1.1em;display:grid;gap:8px}.dl code{font:13px/1.4 Consolas,monospace;overflow-wrap:anywhere}
-footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px}footer .wrap{padding-block:22px}
-@media(max-width:760px){.dl .box{grid-template-columns:minmax(0,1fr)}}
-</style>
-<section class="dl" id="download" style="padding-top:0"><div class="wrap"><div class="box">
-  <div>
-    <h2>Download AirBridge LAN 1.5</h2>
-    <a class="btn main" id="get" href="download/AirBridgeLAN-Setup-x64.exe">Download the setup (x64)</a>
-    <p id="state" style="margin-top:12px" role="status"></p>
-    <p style="margin-top:8px" id="sumLine" hidden>SHA-256: <code id="sum"></code></p>
-  </div>
-  <ul>
-    <li>Windows 10 version 1809 or later, or Windows 11</li>
-    <li>Intel or AMD processor, 64 bit</li>
-    <li>Nothing else to install: everything it needs is inside</li>
-    <li>Install it on both PCs</li>
-  </ul>
-</div></div></section>
-<footer><div class="wrap">AirBridge LAN works without internet. LocalSend is a separate project. iPhone, iPad, Mac and AirDrop are trademarks of Apple Inc., Windows of Microsoft, Android and Quick Share of Google. AirBridge is an independent program and not affiliated with them.</div></footer>
-
-<script>
-{
-  // Payload rate = link rate minus Ethernet, IP, TCP and TLS overhead (about 6 %).
-  const links=[["100 Mbps Ethernet","old port, or a damaged cable",11.75],["1 Gbps Ethernet","most PCs, Cat 5e cable",117.5],["2.5 Gbps Ethernet","newer PCs and USB adapters",293.75],["10 Gbps Ethernet","workstations, Cat 6A cable",1175]];
-  const gb=document.getElementById("gb"),out=document.getElementById("gbOut"),bars=document.getElementById("bars");
-  bars.innerHTML=links.map(l=>`<li><span><b>${l[0]}</b><small>${l[1]}, ${Math.round(l[2]).toLocaleString("en")} MB/s</small></span><span class="bar"><i></i></span><span class="t"></span></li>`).join("");
-  const time=x=>{const s=Math.round(x);return s<60?`${Math.max(1,s)} s`:s<3600?`${Math.floor(s/60)} min ${String(s%60).padStart(2,"0")} s`:`${Math.floor(s/3600)} h ${String(Math.floor(s%3600/60)).padStart(2,"0")} min`};
-  const draw=()=>{
-    const v=10**(gb.value/100*3.3),n=v<10?Math.round(v):v<100?Math.round(v/5)*5:Math.round(v/50)*50;         // 1 GB ... 2 TB, finer steps for small amounts
-    out.textContent=n>=1000?`${n/1000} TB`:`${n} GB`; gb.setAttribute("aria-valuetext",out.textContent);
-    const s=links.map(l=>n*1000/l[2]);
-    [...bars.children].forEach((li,i)=>{li.querySelector("i").style.width=Math.max(1,s[i]/s[0]*100)+"%";li.querySelector(".t").textContent=time(s[i])});
-  };
-  gb.addEventListener("input",draw); draw();
-
-  // Tell the truth about the download: is the file there, how big is it, what is its checksum?
-  const get=document.getElementById("get"),state=document.getElementById("state");
-  if(location.protocol!=="file:"){
-    fetch(get.getAttribute("href"),{method:"HEAD"}).then(r=>{
-      if(!r.ok) throw 0;
-      const size=+r.headers.get("content-length"); if(size) state.textContent=`${Math.round(size/1e6)} MB`;
-      return fetch("download/SHA256SUMS-x64.txt").then(r=>r.ok?r.text():"").then(t=>{const m=t.match(/^([0-9a-f]{64})\s+AirBridgeLAN-Setup-x64\.exe/m);if(m){document.getElementById("sum").textContent=m[1];document.getElementById("sumLine").hidden=false}});
-    }).catch(()=>{state.textContent="The setup file has not been added to this copy of the site yet."});
-  }
-
-  // Tabs for the phones: arrow keys move, like in Windows.
-  const tabs=[...document.querySelectorAll("[role=tab]")];
-  const pick=(t,focus)=>{tabs.forEach(x=>{const on=x===t;x.setAttribute("aria-selected",on);x.tabIndex=on?0:-1;document.getElementById(x.getAttribute("aria-controls")).hidden=!on});if(focus)t.focus()};
-  tabs.forEach((t,i)=>{t.onclick=()=>pick(t);t.onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){e.preventDefault();pick(tabs[(i+d+tabs.length)%tabs.length],true)}}});
-}
-</script>
+      // Tabs for the phones: arrow keys move, like in Windows.
+      const tabs = [...document.querySelectorAll("[role=tab]")];
+      const pick = (t, focus) => { tabs.forEach(x => { const on = x === t; x.setAttribute("aria-selected", on); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute("aria-controls")).hidden = !on }); if (focus) t.focus() };
+      tabs.forEach((t, i) => { t.onclick = () => pick(t); t.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true) } } });
+    }
+  </script>
 </body>
+
 </html>

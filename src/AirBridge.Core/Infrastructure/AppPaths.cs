@@ -26,6 +26,8 @@ public static class AppPaths
     public static string DatabaseKeyFile => Path.Combine(UserDir, "activity.key");
     public static string CertificateFile => Path.Combine(UserDir, "device.pfx.dpapi");
     public static string SettingsFile => Path.Combine(UserDir, "settings.json");
+    /// <summary>The devices that the right-click menu offers.</summary>
+    public static string MenuDevicesFile => Path.Combine(UserDir, "devices.txt");
     /// <summary>Text and screenshots pasted for sending. Emptied after a day.</summary>
     public static string OutboxDir => Path.Combine(UserDir, "outbox");
 

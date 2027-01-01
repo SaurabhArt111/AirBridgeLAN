@@ -109,18 +109,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer\Sign-Files.p
 if errorlevel 1 goto sign_failed
 :setup_signed
 powershell -NoProfile -Command "Get-FileHash '%DIST%\AirBridgeLAN-Setup-%PLAT%.exe','%ZIP%' -Algorithm SHA256 | ForEach-Object { $_.Hash.ToLower() + '  ' + (Split-Path $_.Path -Leaf) } | Set-Content '%DIST%\SHA256SUMS-%PLAT%.txt'"
-rem     The website offers this file for download: put it next to the page, ready to upload.
-if not exist "%~dp0website\download" mkdir "%~dp0website\download"
-copy /y "%DIST%\AirBridgeLAN-Setup-%PLAT%.exe" "%~dp0website\download\" >nul
-copy /y "%DIST%\SHA256SUMS-%PLAT%.txt" "%~dp0website\download\" >nul
-
 echo.
 echo  ================================================
 echo    DONE
 echo      Installer: %DIST%\AirBridgeLAN-Setup-%PLAT%.exe
 echo      Zip:       %ZIP%
 echo      Checksums: %DIST%\SHA256SUMS-%PLAT%.txt
-echo      Website:   %~dp0website   (setup file included, ready to upload)
+echo.
+echo    New version? Replace the Setup .exe in the GitHub release "setup.exe": both websites offer that file.
 echo.
 echo    On the OTHER PC: copy the Setup .exe over (USB stick or cable),
 echo    run it, accept the UAC prompt. Nothing else needs to be installed there.

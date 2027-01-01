@@ -14,6 +14,7 @@ public sealed partial class TransferHubPage : Page
     public TransferHubPage()
     {
         InitializeComponent();
+        Radar.EmptySeatClicked += Radar_EmptySeatClicked;
         Loaded += (_, _) => AppServices.Shell.RefreshAdapters();
         AppServices.Shell.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ShellViewModel.IsWatched)) Radar.IsPaused = !AppServices.Shell.IsWatched; };
     }
@@ -97,6 +98,37 @@ public sealed partial class TransferHubPage : Page
     {
         string problem = await ClipboardService.PasteAsync();
         if (problem.Length > 0) ViewModel.Message = problem;
+    }
+
+    /// <summary>An empty place on the disc: who may sit there?</summary>
+    private void Radar_EmptySeatClicked(FrameworkElement seat)
+    {
+        var menu = new MenuFlyout();
+        foreach (var peer in ViewModel.Others.Where(p => p.CanBeFavorite))
+        {
+            var item = new MenuFlyoutItem { Text = peer.Name, Icon = new FontIcon { Glyph = peer.LinkGlyph } };
+            item.Click += (_, _) => ViewModel.ToggleFavorite(peer);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuFlyoutItem { Text = "No other device is here. Open AirBridge, LocalSend or Quick Share on one.", IsEnabled = false });
+        menu.ShowAt(seat);
+    }
+
+    private void AllDevices_Click(object sender, RoutedEventArgs e)
+    {
+        var anchor = (FrameworkElement)sender;
+        var menu = new MenuFlyout();
+        foreach (var peer in ViewModel.Peers)
+        {
+            var item = new MenuFlyoutItem { Text = $"{peer.Name}   {peer.Status}", Icon = new FontIcon { Glyph = peer.LinkGlyph } };
+            item.Click += (_, _) => DispatcherQueue.TryEnqueue(() => PeerMenu.Create(peer, Win32.Hwnd(App.MainWindow!)).ShowAt(anchor));
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
+        var again = new MenuFlyoutItem { Text = "Search again", Icon = new FontIcon { Glyph = "\uE72C" } };
+        again.Click += (_, _) => ViewModel.SearchAgain();
+        menu.Items.Add(again);
+        menu.ShowAt(anchor);
     }
 
     private void AllTransfers_Click(object sender, RoutedEventArgs e) => App.MainWindow!.NavigateTo("transfers");

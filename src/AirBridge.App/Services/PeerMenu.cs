@@ -20,6 +20,7 @@ public static class PeerMenu
         menu.Items.Add(new MenuFlyoutItem { Text = peer.Details, IsEnabled = false });
         if (peer.IsGuest) return menu;
         menu.Items.Add(new MenuFlyoutSeparator());
+        if (peer.IsAway) { Add("Remove from favorites", "\uE8D9", () => hub.ToggleFavorite(peer)); return menu; }
         Add("Send files…", "\uE8A5", () => { var f = App.Flyout.Hold(() => NativeDialogs.PickFiles(owner)); if (f.Length > 0) hub.SendTo(peer, f); });
         Add("Send a folder…", "\uE8B7", () => { if (App.Flyout.Hold(() => NativeDialogs.PickFolder(owner, "Choose a folder to send")) is { } f) hub.SendTo(peer, new[] { f }); });
         Add("Send what I copied", "\uE77F", async () =>
@@ -28,7 +29,8 @@ public static class PeerMenu
             if (problem.Length > 0) hub.Message = problem; else hub.SendPendingToCommand.Execute(peer);
         });
         menu.Items.Add(new MenuFlyoutSeparator());
-        Add(peer.IsFavorite ? "Remove as favorite" : "Make it my favorite", peer.IsFavorite ? "\uE735" : "\uE734", () => hub.ToggleFavorite(peer));
+        if (peer.CanBeFavorite) Add(peer.IsFavorite ? "Remove from favorites" : "Add to favorites", peer.IsFavorite ? "\uE8D9" : "\uE734", () => hub.ToggleFavorite(peer));
+        Add(peer.IsDefault ? "Ask me again where to send" : "Always send here without asking me", peer.IsDefault ? "\uE735" : "\uE724", () => hub.ToggleDefault(peer));
         return menu;
     }
 }

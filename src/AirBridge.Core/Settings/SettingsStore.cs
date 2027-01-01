@@ -58,6 +58,10 @@ public sealed class AppSettings
     public int QuickSharePort { get; set; } = 45610;
     /// <summary>Quick Share over Bluetooth and a direct Wi-Fi link, for phones that are not in the same network.</summary>
     public bool NearbyEnabled { get; set; } = true;
+    /// <summary>"Ask", "On" or "Off": what to do when Transfer Mode starts and Bluetooth is off.</summary>
+    public string BluetoothAtStart { get; set; } = "Ask";
+    /// <summary>AirBridge turned Bluetooth on and has to turn it off again, also after a crash.</summary>
+    public bool BluetoothIsOurs { get; set; }
     public int PagePort { get; set; } = 45612;
 
     // ---- receiving
@@ -71,6 +75,8 @@ public sealed class AppSettings
 
     // ---- sending
 
+    /// <summary>The devices on the inner disc of the Transfer Hub, at most five. They stay there while they are away.</summary>
+    public List<FavoriteDevice> Favorites { get; set; } = new();
     /// <summary>Device that gets files without being chosen first ("" = always choose).</summary>
     public string FavoriteDeviceId { get; set; } = "";
     /// <summary>Ctrl+Alt+B opens the quick panel from anywhere.</summary>
@@ -100,6 +106,8 @@ public sealed class AppSettings
         while (!taken.Add(QuickSharePort)) QuickSharePort = QuickSharePort == 65535 ? 45610 : QuickSharePort + 1;
         while (!taken.Add(PagePort)) PagePort = PagePort == 65535 ? 45612 : PagePort + 1;
         PhonesPin = new string((PhonesPin ?? "").Where(char.IsAsciiLetterOrDigit).Take(12).ToArray());
+        if (BluetoothAtStart is not ("Ask" or "On" or "Off")) BluetoothAtStart = "Ask";
+        Favorites = (Favorites ?? new()).Where(f => f != null && !string.IsNullOrWhiteSpace(f.Name) && !string.IsNullOrEmpty(f.Id)).Take(FavoriteDevice.Max).ToList();
         if (ReceiveFrom is not ("Everyone" or "Trusted" or "Nobody")) ReceiveFrom = "Everyone";
         ParallelStreams = Math.Clamp(ParallelStreams, 1, 16);
         ChunkSizeMiB = Math.Clamp(ChunkSizeMiB, 1, 32);
@@ -107,6 +115,19 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(DownloadFolder)) DownloadFolder = AppPaths.DefaultDownloadDir;
         if (Theme is not ("Default" or "Light" or "Dark")) Theme = "Default";
     }
+}
+
+/// <summary>Enough to show a favorite while it is away, and to recognise it when it is back.</summary>
+public sealed class FavoriteDevice
+{
+    public const int Max = 5;
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public PeerKind Kind { get; set; }
+    public string DeviceType { get; set; } = "";
+
+    /// <summary>Quick Share devices have no lasting identity, only a name.</summary>
+    public bool Is(Peer p) => Kind == p.Kind && (Kind == PeerKind.QuickShare ? Name == p.Name : Id == p.DeviceId);
 }
 
 public sealed class SettingsStore

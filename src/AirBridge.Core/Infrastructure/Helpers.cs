@@ -208,12 +208,14 @@ public static class ArpHelper
         if (!OperatingSystem.IsWindows() || ip.AddressFamily != AddressFamily.InterNetwork) return null;
         try
         {
-            var mac = new byte[6];
-            uint len = 6;
             uint dest = BitConverter.ToUInt32(ip.GetAddressBytes(), 0);
-            return SendARP(dest, 0, mac, ref len) == 0 && len == 6
-                ? string.Join("-", mac.Select(b => b.ToString("X2")))
-                : null;
+            foreach (uint source in Wire.SourcesFor(ip).Select(s => BitConverter.ToUInt32(s.GetAddressBytes(), 0)).Append(0u))      // the right adapter, see Wire
+            {
+                var mac = new byte[6];
+                uint len = 6;
+                if (SendARP(dest, source, mac, ref len) == 0 && len == 6) return string.Join("-", mac.Select(b => b.ToString("X2")));
+            }
+            return null;
         }
         catch { return null; }
     }

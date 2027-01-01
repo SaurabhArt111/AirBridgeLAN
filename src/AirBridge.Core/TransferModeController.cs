@@ -132,6 +132,8 @@ public sealed class TransferModeController
                 }).ConfigureAwait(false);
 
                 _transfer.StartListening();
+                _transfer.Ring = _discovery.Ring; _transfer.IsHeard = _discovery.IsHeard;
+                _discovery.Answer = _transfer.AnswerAsync; _discovery.TestCall = p => _transfer.TestCallAsync(PeerEndpoint.From(p));
                 _discovery.Start(s.DiscoveryPort, s.TransferPort, _cert.Fingerprint);
                 LastError = Active.Warnings.FirstOrDefault(w => w.StartsWith("Windows Firewall", StringComparison.Ordinal));
                 if (s.PhonesEnabled)

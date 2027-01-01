@@ -16,7 +16,7 @@
 
 #define AppName "AirBridge LAN"
 #define AppExe  "AirBridge.exe"
-#define AppVer  "1.5.0"
+#define AppVer  "1.6.0"
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #define Integration "-NoProfile -ExecutionPolicy Bypass -File """"{app}\AirBridge-Integration.ps1"""" -Action "
 
